@@ -149,14 +149,15 @@ export class AuthService {
     const codeHash = await bcrypt.hash(code, 10);
     const expiresAt = new Date(Date.now() + 15 * 60 * 1000); // 15 mins
 
+    const otpChannel = input.preferredOtpChannel === "whatsapp" && input.phone ? "whatsapp" : "email";
+
     await this.userRepo.createAuthCode({
       email: normalizedEmail,
       codeHash,
       type: "VERIFY_EMAIL",
       expiresAt,
+      channel: otpChannel,
     });
-
-    const otpChannel = input.preferredOtpChannel === "whatsapp" && input.phone ? "whatsapp" : "email";
 
     if (otpChannel === "whatsapp" && input.phone) {
       await WhatsAppService.sendOtp(
@@ -224,7 +225,8 @@ export class AuthService {
 
     // Mark code used and user as verified
     await this.userRepo.markAuthCodeUsed(authCode.id);
-    const updatedUser = await this.userRepo.markEmailVerified(user.id);
+    // A WhatsApp-delivered code proves the phone, not the email (see markEmailVerified).
+    const updatedUser = await this.userRepo.markEmailVerified(user.id, authCode.channel);
 
     // Dispatch welcome email asynchronously to newly verified shopper
     dispatchEmailAsync({
@@ -266,14 +268,15 @@ export class AuthService {
     const codeHash = await bcrypt.hash(code, 10);
     const expiresAt = new Date(Date.now() + 15 * 60 * 1000); // 15 mins
 
+    const channel = preferredOtpChannel === "whatsapp" && user.phone ? "whatsapp" : "email";
+
     await this.userRepo.createAuthCode({
       email: normalizedEmail,
       codeHash,
       type: "VERIFY_EMAIL",
       expiresAt,
+      channel,
     });
-
-    const channel = preferredOtpChannel === "whatsapp" && user.phone ? "whatsapp" : "email";
 
     if (channel === "whatsapp" && user.phone) {
       await WhatsAppService.sendOtp(
@@ -326,15 +329,17 @@ export class AuthService {
         const codeHash = await bcrypt.hash(code, 10);
         const expiresAt = new Date(Date.now() + 15 * 60 * 1000); // 15 mins
 
+        if (preferredOtpChannel === "whatsapp" && user.phone) channel = "whatsapp";
+
         await this.userRepo.createAuthCode({
           email: normalizedEmail,
           codeHash,
           type: "RESET_PASSWORD",
           expiresAt,
+          channel,
         });
 
-        if (preferredOtpChannel === "whatsapp" && user.phone) {
-          channel = "whatsapp";
+        if (channel === "whatsapp" && user.phone) {
           await WhatsAppService.sendOtp(
             user.phone,
             code,
@@ -397,6 +402,22 @@ export class AuthService {
     // Update password
     const passwordHash = await bcrypt.hash(input.password, 12);
     await this.userRepo.updatePassword(user.id, passwordHash);
+
+    // A reset code delivered by email proves the user owns the address.
+    if (authCode.channel === "email" && !user.emailVerifiedAt) {
+      // First proof of ownership (same rule as the Google pre-hijack guard): a phone
+      // number added without it may be an attacker's, and WhatsApp password resets
+      // go to that number. Discard it along with any other outstanding codes.
+      await this.userRepo.update(user.id, {
+        emailVerified: true,
+        emailVerifiedAt: new Date(),
+        phone: null,
+        phoneVerifiedAt: null,
+      });
+      await this.userRepo.invalidateAuthCodes(normalizedEmail);
+    } else if (authCode.channel === "email") {
+      await this.userRepo.markEmailOwnershipProven(user.id);
+    }
 
     // Mark code used & revoke all sessions
     await this.userRepo.markAuthCodeUsed(authCode.id);
@@ -483,6 +504,7 @@ export class AuthService {
           codeHash,
           type: "VERIFY_EMAIL",
           expiresAt: new Date(Date.now() + 15 * 60 * 1000),
+          channel: "email",
         });
         await dispatchEmailAsync({
           type: "verification",
@@ -555,11 +577,37 @@ export class AuthService {
         throw new UnauthorizedError("Admin accounts must sign in with email and password.");
       }
 
-      if (!user.googleId || !user.emailVerified) {
+      if (!user.googleId && !user.emailVerifiedAt) {
+        // ACCOUNT PRE-HIJACK GUARD
+        // Nobody has proven they own this email yet: the account may be unverified,
+        // or "verified" only by a WhatsApp code, which goes to whatever number the
+        // registrant typed. An attacker can create such an account for someone
+        // else's address. Google has just proven THIS user owns the email, so
+        // anything the registrant set up without that proof is discarded: their
+        // password, their phone (used for WhatsApp password resets), every session
+        // and any outstanding code. The real owner can set a password and phone again.
+        const hadCredentials = Boolean(user.passwordHash || user.phone);
         user = await this.userRepo.update(user.id, {
-          googleId: user.googleId ?? payload.sub,
+          googleId: payload.sub,
           emailVerified: true,
+          emailVerifiedAt: new Date(),
+          passwordHash: null,
+          phone: null,
+          phoneVerifiedAt: null,
         });
+        await this.userRepo.revokeAllUserTokens(user.id);
+        await this.userRepo.invalidateAuthCodes(normalizedEmail);
+        // Access tokens already issued stay valid until they expire (15 min default):
+        // they are stateless JWTs. Refresh is revoked above, so no session outlives that.
+        if (hadCredentials) {
+          logger.warn(
+            { userId: user.id },
+            "security: Google sign-in claimed an account with unproven email ownership — password, phone and sessions reset",
+          );
+        }
+      } else if (!user.googleId) {
+        // Email ownership already proven by an emailed code: safe to link.
+        user = await this.userRepo.update(user.id, { googleId: payload.sub });
       }
     } else {
       const displayName = (payload.name || normalizedEmail.split("@")[0] || "Customer")
@@ -572,6 +620,7 @@ export class AuthService {
         googleId: payload.sub,
         passwordHash: null,
         emailVerified: true,
+        emailVerifiedAt: new Date(),
         role: "CUSTOMER",
         status: "ACTIVE",
       });

@@ -31,7 +31,11 @@ datasource db {
 model User {
   id            String     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   email         String     @unique
+  /// Account activated (gates login). Set by an email OR WhatsApp code, so it
+  /// does NOT prove the user owns the email: use emailVerifiedAt for that.
   emailVerified Boolean    @default(false)
+  /// When ownership of `email` was proven: a code delivered by email, or Google sign-in.
+  emailVerifiedAt DateTime?
   passwordHash  String?
   googleId      String?    @unique
   name          String
@@ -191,6 +195,8 @@ model AuthCode {
   email     String    @db.VarChar(255)
   codeHash  String    @map("code_hash") @db.VarChar(255)
   type      String    @db.VarChar(50) // "VERIFY_EMAIL" | "RESET_PASSWORD"
+  /// "email" | "whatsapp": where the code was delivered. null = issued before this was recorded.
+  channel   String?   @db.VarChar(20)
   expiresAt DateTime  @map("expires_at") @db.Timestamptz
   usedAt    DateTime? @map("used_at") @db.Timestamptz
   attempts  Int       @default(0)

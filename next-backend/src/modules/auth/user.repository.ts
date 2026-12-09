@@ -10,6 +10,9 @@ import { prisma } from "../../lib/prisma.js";
 import { logger } from "../../lib/logger.js";
 import type { Prisma, User, RefreshToken } from "@prisma/client";
 
+/** Channel a one-time code was delivered through. */
+export type OtpChannel = "email" | "whatsapp";
+
 export class UserRepository {
   /**
    * Helper to gracefully handle serverless cold starts (Neon / Prisma connection pool timeouts).
@@ -173,10 +176,26 @@ export class UserRepository {
     codeHash: string;
     type: string;
     expiresAt: Date;
+    /**
+     * Where the code was delivered. Only a code delivered by EMAIL proves the
+     * person owns the email address; a WhatsApp code proves the phone number.
+     */
+    channel: OtpChannel;
   }): Promise<void> {
     await prisma.$executeRaw`
-      INSERT INTO auth_codes (id, email, code_hash, type, expires_at, created_at)
-      VALUES (gen_random_uuid(), ${data.email.toLowerCase().trim()}, ${data.codeHash}, ${data.type}, ${data.expiresAt}, NOW())
+      INSERT INTO auth_codes (id, email, code_hash, type, channel, expires_at, created_at)
+      VALUES (gen_random_uuid(), ${data.email.toLowerCase().trim()}, ${data.codeHash}, ${data.type}, ${data.channel}, ${data.expiresAt}, NOW())
+    `;
+  }
+
+  /**
+   * Burns every outstanding code for an email (e.g. a reset code an attacker
+   * requested to their own WhatsApp before the real owner took the account back).
+   */
+  async invalidateAuthCodes(email: string): Promise<void> {
+    await prisma.$executeRaw`
+      UPDATE auth_codes SET used_at = NOW()
+      WHERE email = ${email.toLowerCase().trim()} AND used_at IS NULL
     `;
   }
 
@@ -191,13 +210,15 @@ export class UserRepository {
     email: string;
     code_hash: string;
     type: string;
+    /** null for codes issued before channels were recorded: treated as unproven. */
+    channel: OtpChannel | null;
     expires_at: Date;
     used_at: Date | null;
     attempts: number;
     created_at: Date;
   } | null> {
     const rows = await prisma.$queryRaw<any[]>`
-      SELECT id, email, code_hash, type, expires_at, used_at, attempts, created_at
+      SELECT id, email, code_hash, type, channel, expires_at, used_at, attempts, created_at
       FROM auth_codes
       WHERE email = ${email.toLowerCase().trim()}
         AND type = ${type}
@@ -248,12 +269,30 @@ export class UserRepository {
   }
 
   /**
-   * Marks a user's email as verified.
+   * Activates the account after a verification code was confirmed.
+   *
+   * `emailVerified` gates login, so it is set for either channel. Proof of
+   * ownership is recorded separately: a code delivered by email proves the
+   * email address (emailVerifiedAt), a WhatsApp code proves the phone
+   * (phoneVerifiedAt). Do NOT treat `emailVerified` as proof of email ownership.
    */
-  async markEmailVerified(userId: string): Promise<User> {
+  async markEmailVerified(userId: string, channel: OtpChannel | null): Promise<User> {
+    const now = new Date();
     return prisma.user.update({
       where: { id: userId },
-      data: { emailVerified: true },
+      data: {
+        emailVerified: true,
+        ...(channel === "email" ? { emailVerifiedAt: now } : {}),
+        ...(channel === "whatsapp" ? { phoneVerifiedAt: now } : {}),
+      },
+    });
+  }
+
+  /** Records that the user proved they own their email address. */
+  async markEmailOwnershipProven(userId: string): Promise<User> {
+    return prisma.user.update({
+      where: { id: userId },
+      data: { emailVerified: true, emailVerifiedAt: new Date() },
     });
   }
 
