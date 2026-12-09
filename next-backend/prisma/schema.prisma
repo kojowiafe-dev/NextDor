@@ -363,7 +363,7 @@ model ProductImage {
 /// that same email after placing it.
 model Order {
   id              String               @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  /// Human-readable order number shown to customers (ND-XXXXX)
+  /// Customer-facing order number: ND- + 10 random Crockford base32 chars (legacy orders: ND-00001)
   number          String               @unique
   userId          String?              @db.Uuid
   guestEmail      String?

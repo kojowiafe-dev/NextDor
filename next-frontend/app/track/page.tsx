@@ -179,7 +179,7 @@ function TrackingContent() {
               Track Your Order
             </h1>
             <p className="mt-1 text-sm text-zinc-600">
-              Enter your Nextdor Order Number (e.g. <span className="font-mono font-semibold">ND-00001</span>) to see live courier milestones.
+              Enter your Nextdor Order Number (e.g. <span className="font-mono font-semibold">ND-7K3Q9X2M4P</span>) to see live courier milestones.
             </p>
           </div>
 
@@ -209,7 +209,7 @@ function TrackingContent() {
                 type="text"
                 value={orderNumberInput}
                 onChange={(e) => setOrderNumberInput(e.target.value)}
-                placeholder="Enter order number (e.g. ND-00001)"
+                placeholder="Enter order number (e.g. ND-7K3Q9X2M4P)"
                 className="w-full rounded-xl border border-zinc-300 py-3 pl-11 pr-4 font-mono text-sm uppercase text-zinc-900 placeholder:normal-case placeholder:font-sans placeholder:text-zinc-400 focus:border-[#ff9900] focus:outline-none focus:ring-2 focus:ring-[#ff9900]/20"
               />
             </div>
