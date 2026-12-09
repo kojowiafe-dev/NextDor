@@ -16,6 +16,14 @@
 import type { FastifyReply, FastifyRequest } from "fastify";
 import { AuthService } from "../modules/auth/auth.service.js";
 import { prisma } from "./prisma.js";
+import {
+  evictUserAuthCache,
+  getCachedUserState,
+  setCachedUserState,
+  USER_STATE_CACHE_TTL_MS,
+} from "./auth.cache.js";
+
+export { evictUserAuthCache };
 
 export type Role = "CUSTOMER" | "VENDOR_OWNER" | "VENDOR_STAFF" | "ADMIN" | "SUPER_ADMIN";
 
@@ -24,6 +32,8 @@ export interface AuthUser {
   role: Role | string;
   email?: string;
   vendorId?: string;
+  /** The user's token version when the access token was issued (0 for older tokens). */
+  tokenVersion?: number;
 }
 
 declare module "fastify" {
@@ -47,6 +57,7 @@ export function extractUser(req: FastifyRequest): AuthUser | null {
       role: payload.role,
       email: payload.email,
       vendorId: payload.vendorId,
+      tokenVersion: payload.tv ?? 0,
     };
   } catch {
     return null;
@@ -61,29 +72,28 @@ function forbidden(reply: FastifyReply, message: string) {
   return reply.status(403).send({ success: false, error: { code: "FORBIDDEN", message } });
 }
 
-interface CachedUserState {
-  active: boolean;
-  role: string;
-  vendorId?: string;
-  expiresAt: number;
-}
+type LiveCheck = { user: AuthUser } | { rejected: string };
 
-const USER_STATE_CACHE_TTL_MS = 15_000; // 15s cache to prevent DB spam while ensuring near-instant suspension
-const userStateCache = new Map<string, CachedUserState>();
+const INACTIVE = "Account is inactive or suspended";
+const SIGNED_OUT = "Session has ended. Please sign in again.";
 
-export function evictUserAuthCache(userId: string) {
-  userStateCache.delete(userId);
-}
-
-async function verifyActiveUserState(user: AuthUser): Promise<AuthUser | null> {
+/**
+ * Checks the token's user against the database (cached 15s): the account must
+ * be active, and the token must carry the user's current token version, so a
+ * "sign out everywhere" also stops access tokens that have not expired yet.
+ */
+async function verifyActiveUserState(user: AuthUser): Promise<LiveCheck> {
   const now = Date.now();
-  const cached = userStateCache.get(user.userId);
-  if (cached && cached.expiresAt > now) {
-    if (!cached.active) return null;
+  const cached = getCachedUserState(user.userId, now);
+  if (cached) {
+    if (!cached.active) return { rejected: INACTIVE };
+    if ((user.tokenVersion ?? 0) !== cached.tokenVersion) return { rejected: SIGNED_OUT };
     return {
-      ...user,
-      role: cached.role,
-      vendorId: cached.vendorId ?? user.vendorId,
+      user: {
+        ...user,
+        role: cached.role,
+        vendorId: cached.vendorId ?? user.vendorId,
+      },
     };
   }
 
@@ -95,6 +105,7 @@ async function verifyActiveUserState(user: AuthUser): Promise<AuthUser | null> {
         deletedAt: true,
         role: true,
         vendorId: true,
+        tokenVersion: true,
         ownedVendor: { select: { id: true } },
       },
     });
@@ -102,45 +113,56 @@ async function verifyActiveUserState(user: AuthUser): Promise<AuthUser | null> {
     const active = Boolean(dbUser && !dbUser.deletedAt && dbUser.status === "ACTIVE");
     const resolvedVendorId = dbUser?.vendorId ?? dbUser?.ownedVendor?.id ?? user.vendorId;
     const role = dbUser?.role ?? user.role;
+    const tokenVersion = dbUser?.tokenVersion ?? 0;
 
-    if (userStateCache.size > 5000) {
-      userStateCache.clear();
-    }
-    userStateCache.set(user.userId, {
+    setCachedUserState(user.userId, {
       active,
       role,
       vendorId: resolvedVendorId,
+      tokenVersion,
       expiresAt: now + USER_STATE_CACHE_TTL_MS,
     });
 
-    if (!active) return null;
+    if (!active) return { rejected: INACTIVE };
+    if ((user.tokenVersion ?? 0) !== tokenVersion) return { rejected: SIGNED_OUT };
     return {
-      ...user,
-      role,
-      vendorId: resolvedVendorId,
+      user: {
+        ...user,
+        role,
+        vendorId: resolvedVendorId,
+      },
     };
   } catch {
     // On transient DB connection blip, fall back to verified JWT claims
-    return user;
+    return { user };
   }
+}
+
+/**
+ * The signed-in user behind the request's Bearer token, checked against the
+ * database like requireAuth, or null. For routes that accept a token
+ * optionally or alongside another credential (sync secret, courier webhook).
+ */
+export async function authenticate(req: FastifyRequest): Promise<AuthUser | null> {
+  const tokenUser = extractUser(req);
+  if (!tokenUser) return null;
+  const check = await verifyActiveUserState(tokenUser);
+  return "user" in check ? check.user : null;
 }
 
 /** Requires any valid access token and an active (non-suspended) user account. */
 export async function requireAuth(req: FastifyRequest, reply: FastifyReply) {
   const tokenUser = extractUser(req);
   if (!tokenUser) return unauthorized(reply);
-  const activeUser = await verifyActiveUserState(tokenUser);
-  if (!activeUser) return unauthorized(reply, "Account is inactive or suspended");
-  req.authUser = activeUser;
+  const check = await verifyActiveUserState(tokenUser);
+  if ("rejected" in check) return unauthorized(reply, check.rejected);
+  req.authUser = check.user;
 }
 
 /** Attaches the user when a valid token is present; never rejects. */
 export async function optionalAuth(req: FastifyRequest) {
-  const tokenUser = extractUser(req);
-  if (tokenUser) {
-    const activeUser = await verifyActiveUserState(tokenUser);
-    if (activeUser) req.authUser = activeUser;
-  }
+  const user = await authenticate(req);
+  if (user) req.authUser = user;
 }
 
 /** Requires a valid token whose live role is one of `roles` and account is active. */
@@ -148,10 +170,10 @@ export function requireRole(roles: readonly string[], message = "Insufficient pe
   return async function roleGuard(req: FastifyRequest, reply: FastifyReply) {
     const tokenUser = extractUser(req);
     if (!tokenUser) return unauthorized(reply);
-    const activeUser = await verifyActiveUserState(tokenUser);
-    if (!activeUser) return unauthorized(reply, "Account is inactive or suspended");
-    if (!roles.includes(activeUser.role)) return forbidden(reply, message);
-    req.authUser = activeUser;
+    const check = await verifyActiveUserState(tokenUser);
+    if ("rejected" in check) return unauthorized(reply, check.rejected);
+    if (!roles.includes(check.user.role)) return forbidden(reply, message);
+    req.authUser = check.user;
   };
 }
 

@@ -8,6 +8,7 @@
 
 import { prisma } from "../../lib/prisma.js";
 import { logger } from "../../lib/logger.js";
+import { evictUserAuthCache } from "../../lib/auth.cache.js";
 import type { Prisma, User, RefreshToken } from "@prisma/client";
 
 /** Channel a one-time code was delivered through. */
@@ -307,13 +308,28 @@ export class UserRepository {
   }
 
   /**
-   * Revokes all active refresh tokens for a user (security invalidate all sessions).
+   * Signs the user out everywhere: revokes every refresh token and invalidates
+   * every access token already issued.
    */
   async revokeAllUserTokens(userId: string): Promise<number> {
-    const res = await prisma.refreshToken.updateMany({
-      where: { userId, revokedAt: null },
-      data: { revokedAt: new Date() },
-    });
+    const [res] = await prisma.$transaction([
+      prisma.refreshToken.updateMany({
+        where: { userId, revokedAt: null },
+        data: { revokedAt: new Date() },
+      }),
+      prisma.user.update({ where: { id: userId }, data: { tokenVersion: { increment: 1 } } }),
+    ]);
+    evictUserAuthCache(userId);
     return res.count;
+  }
+
+  /**
+   * Makes every access token already issued to the user stop working on its
+   * next request (they carry the old token version). Refresh tokens are left
+   * alone, so devices with a valid one just get a fresh access token.
+   */
+  async invalidateAccessTokens(userId: string): Promise<void> {
+    await prisma.user.update({ where: { id: userId }, data: { tokenVersion: { increment: 1 } } });
+    evictUserAuthCache(userId);
   }
 }

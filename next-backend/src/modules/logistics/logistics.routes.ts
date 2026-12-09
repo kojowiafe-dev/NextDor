@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import type { FastifyPluginAsync, FastifyRequest, FastifyReply } from "fastify";
 import { LogisticsService } from "./logistics.service.js";
 import { LogisticsRepository } from "./logistics.repository.js";
-import { requireAdmin, requireAuth, extractUser, ADMIN_ROLES, resolveVendorId } from "../../lib/auth.guards.js";
+import { requireAdmin, requireAuth, authenticate, ADMIN_ROLES, resolveVendorId } from "../../lib/auth.guards.js";
 import { config } from "../../config/env.js";
 import { prisma } from "../../lib/prisma.js";
 import { logger } from "../../lib/logger.js";
@@ -42,7 +42,7 @@ async function requireCourierAuth(req: FastifyRequest, reply: FastifyReply) {
     if (sharedSecret && safeEqual(sharedSecret, secret)) return;
   }
 
-  const user = extractUser(req);
+  const user = await authenticate(req);
   if (user && ADMIN_ROLES.includes(user.role as any)) {
     req.authUser = user;
     return;

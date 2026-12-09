@@ -41,9 +41,15 @@ export type AuthUser = Pick<User, "id" | "email" | "name" | "phone" | "role" | "
 
 // ─── Token helpers ─────────────────────────────────────────────────────────────
 
-function signAccessToken(userId: string, role: string, email?: string, vendorId?: string | null): string {
+function signAccessToken(
+  userId: string,
+  role: string,
+  email?: string,
+  vendorId?: string | null,
+  tokenVersion = 0,
+): string {
   return jwt.sign(
-    { sub: userId, role, ...(email ? { email } : {}), ...(vendorId ? { vendorId } : {}) },
+    { sub: userId, role, tv: tokenVersion, ...(email ? { email } : {}), ...(vendorId ? { vendorId } : {}) },
     config.JWT_SECRET,
     { algorithm: "HS256", expiresIn: config.JWT_ACCESS_EXPIRES_IN as jwt.SignOptions["expiresIn"] }
   );
@@ -87,9 +93,11 @@ function makeLookupHash(rawToken: string): string {
   return crypto.createHash("sha256").update(rawToken).digest("hex");
 }
 
-function verifyAccessToken(token: string): { sub: string; role: string; email?: string; vendorId?: string } {
+type AccessTokenPayload = { sub: string; role: string; email?: string; vendorId?: string; tv?: number };
+
+function verifyAccessToken(token: string): AccessTokenPayload {
   try {
-    return jwt.verify(token, config.JWT_SECRET, { algorithms: ["HS256"] }) as { sub: string; role: string; email?: string; vendorId?: string };
+    return jwt.verify(token, config.JWT_SECRET, { algorithms: ["HS256"] }) as AccessTokenPayload;
   } catch {
     throw new UnauthorizedError("Invalid or expired access token");
   }
@@ -552,8 +560,6 @@ export class AuthService {
         });
         await this.userRepo.revokeAllUserTokens(user.id);
         await this.userRepo.invalidateAuthCodes(normalizedEmail);
-        // Access tokens already issued stay valid until they expire (15 min default):
-        // they are stateless JWTs. Refresh is revoked above, so no session outlives that.
         if (hadCredentials) {
           logger.warn(
             { userId: user.id },
@@ -675,7 +681,7 @@ export class AuthService {
         if (activeToken) {
           const user = await this.userRepo.findById(matched.userId);
           if (user && !user.deletedAt && user.status !== "SUSPENDED") {
-            const accessToken = signAccessToken(user.id, user.role, user.email, user.vendorId);
+            const accessToken = signAccessToken(user.id, user.role, user.email, user.vendorId, user.tokenVersion);
             logger.info(
               { userId: matched.userId, family: matched.family, msSinceRevocation },
               "auth: concurrent refresh request handled within 30s grace window"
@@ -691,6 +697,9 @@ export class AuthService {
 
       // Replay attack outside grace period: revoke entire family
       await this.userRepo.revokeTokenFamily(matched.family);
+      // Someone holds a stolen refresh token, and may hold access tokens from it:
+      // end those too. The user's other devices simply refresh.
+      await this.userRepo.invalidateAccessTokens(matched.userId);
       logger.warn(
         { userId: matched.userId, family: matched.family, msSinceRevocation },
         "auth: refresh token replay detected outside grace window — entire family revoked"
@@ -750,7 +759,7 @@ export class AuthService {
     const user = await this.userRepo.findById(userId);
     if (!user) throw new NotFoundError("User not found");
 
-    const accessToken = signAccessToken(userId, user.role, user.email, user.vendorId);
+    const accessToken = signAccessToken(userId, user.role, user.email, user.vendorId, user.tokenVersion);
     const refreshToken = generateOpaqueToken();
 
     // Compute both hashes from the raw token
