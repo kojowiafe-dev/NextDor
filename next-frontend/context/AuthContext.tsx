@@ -17,12 +17,15 @@ import {
   signUp as apiSignUp,
   fetchCurrentUser,
   refreshAccessToken,
+  tryRefreshAccessToken,
   setInMemoryRefreshToken,
   signOutApi,
   updateUserProfile as apiUpdateProfile,
   verifyEmail as apiVerifyEmail,
   SignUpResult,
 } from "@/lib/auth/api";
+import { installRetryOn401 } from "@/lib/auth/retryOn401";
+import { API_BASE } from "@/lib/api-config";
 
 type AuthContextValue = {
   user: AuthUser | null;
@@ -73,6 +76,34 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [hydrated, setHydrated] = useState(false);
   // Incremented on any explicit login/logout/session change so in-flight initAuth() calls never overwrite a logout
   const authEpochRef = useRef(0);
+
+  // When the backend refuses an access token before it expires (the user was
+  // signed out elsewhere, or a stolen refresh token was detected), refresh and
+  // retry the request; end the session only if the refresh is refused.
+  // Declared before the restore effect below so it is in place for its first check.
+  useEffect(() => {
+    return installRetryOn401({
+      apiBase: API_BASE,
+      getToken: () => localStorage.getItem(TOKEN_KEY),
+      refresh: tryRefreshAccessToken,
+      onRefreshed: (accessToken) => {
+        localStorage.setItem(TOKEN_KEY, accessToken);
+        if (localStorage.getItem("vendor_token")) localStorage.setItem("vendor_token", accessToken);
+        setSessionCookie();
+        setToken(accessToken);
+      },
+      onSessionEnded: () => {
+        authEpochRef.current += 1;
+        clearSessionCookie();
+        setUser(null);
+        setToken(null);
+        localStorage.removeItem(STORAGE_KEY);
+        localStorage.removeItem(TOKEN_KEY);
+        localStorage.removeItem("vendor_token");
+        localStorage.removeItem("nextdor-refresh-token");
+      },
+    });
+  }, []);
 
   // Restore and verify session on initial mount
   useEffect(() => {

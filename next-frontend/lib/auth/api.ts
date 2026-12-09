@@ -308,10 +308,20 @@ export async function fetchCurrentUser(token: string): Promise<AuthUser | null> 
   }
 }
 
+export type RefreshOutcome =
+  /** A new access token was issued. */
+  | { status: "ok"; accessToken: string }
+  /** The server refused the refresh token: the session is over. */
+  | { status: "rejected" }
+  /** Network error, rate limit or server error: the session may still be fine. */
+  | { status: "unavailable" };
+
 /**
- * Silently refresh the access token using the httpOnly cookie (or in-memory closure fallback) via POST /api/v1/auth/refresh.
+ * Asks the backend for a new access token, using the httpOnly refresh cookie
+ * (or the in-memory fallback), and says whether a failure ended the session or
+ * was only a temporary problem.
  */
-export async function refreshAccessToken(): Promise<string | null> {
+export async function tryRefreshAccessToken(): Promise<RefreshOutcome> {
   try {
     if (typeof window !== "undefined") {
       localStorage.removeItem("nextdor-refresh-token");
@@ -326,18 +336,28 @@ export async function refreshAccessToken(): Promise<string | null> {
       body: JSON.stringify({ refreshToken: inMemoryRefreshToken || undefined }),
     });
 
-    if (!res.ok) return null;
+    if (res.status === 429 || res.status >= 500) return { status: "unavailable" };
+    if (!res.ok) return { status: "rejected" };
     const json = await res.json();
     if (json.success && json.data?.accessToken) {
       if (json.data.refreshToken) {
         setInMemoryRefreshToken(json.data.refreshToken);
       }
-      return json.data.accessToken as string;
+      return { status: "ok", accessToken: json.data.accessToken as string };
     }
-    return null;
+    return { status: "rejected" };
   } catch {
-    return null;
+    return { status: "unavailable" };
   }
+}
+
+/**
+ * Silently refresh the access token. Returns null when it could not be
+ * refreshed, for whatever reason (see tryRefreshAccessToken to tell them apart).
+ */
+export async function refreshAccessToken(): Promise<string | null> {
+  const outcome = await tryRefreshAccessToken();
+  return outcome.status === "ok" ? outcome.accessToken : null;
 }
 
 /**
@@ -383,7 +403,7 @@ export async function requestPasswordReset(email: string): Promise<void> {
 export async function changePasswordApi(
   token: string,
   payload: { currentPassword: string; newPassword: string },
-): Promise<{ success: boolean; message: string }> {
+): Promise<{ success: boolean; message: string; accessToken?: string; refreshToken?: string }> {
   const res = await fetch(`${API_BASE}/auth/change-password`, {
     method: "POST",
     headers: {
@@ -397,7 +417,13 @@ export async function changePasswordApi(
   if (!res.ok || !json.success) {
     throw new Error(json?.error?.message || json?.message || "Failed to update password.");
   }
-  return { success: true, message: json.message || "Password updated successfully." };
+  // The backend signs out every session and returns a new one for this device.
+  return {
+    success: true,
+    message: json.message || "Password updated successfully.",
+    accessToken: json.data?.accessToken,
+    refreshToken: json.data?.refreshToken,
+  };
 }
 
 /**
