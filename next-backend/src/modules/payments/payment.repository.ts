@@ -29,6 +29,12 @@ export type SettleInput = {
   gatewayData: unknown;
   /** Human-readable audit note, e.g. "Payment verified via Paystack (ref)". */
   source: string;
+  /**
+   * Gateway webhook event to record as processed. Written INSIDE the settlement
+   * transaction, so an event is only ever marked processed if settlement committed:
+   * a failed attempt leaves no record and Paystack's retry is processed normally.
+   */
+  webhookEvent?: { eventKey: string; eventType: string; rawPayload: unknown };
 };
 
 export type SettleResult = {
@@ -91,6 +97,22 @@ export class PaymentRepository {
         const existing = await tx.payment.findUnique({ where: { paystackRef: input.reference } });
         if (existing && existing.orderId !== input.orderId) {
           throw new ConflictError("This payment reference belongs to a different order");
+        }
+
+        // Audit record of the webhook delivery. ON CONFLICT DO NOTHING (skipDuplicates)
+        // so a redelivery never aborts the transaction; the compare-and-set below is
+        // what actually guarantees the payment is applied exactly once.
+        if (input.webhookEvent) {
+          await tx.processedWebhookEvent.createMany({
+            data: [
+              {
+                eventKey: input.webhookEvent.eventKey,
+                eventType: input.webhookEvent.eventType,
+                rawPayload: input.webhookEvent.rawPayload as Prisma.InputJsonValue,
+              },
+            ],
+            skipDuplicates: true,
+          });
         }
 
         const payment = await tx.payment.upsert({
