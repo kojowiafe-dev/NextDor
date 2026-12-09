@@ -1,16 +1,19 @@
 -- CreateEnum
-CREATE TYPE "PayoutBatchStatus" AS ENUM ('PENDING', 'PROCESSING', 'SUCCESS', 'PARTIAL', 'FAILED');
+DO $$ BEGIN
+  CREATE TYPE "PayoutBatchStatus" AS ENUM ('PENDING', 'PROCESSING', 'SUCCESS', 'PARTIAL', 'FAILED');
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
 
 -- AlterTable
-ALTER TABLE "vendors" ADD COLUMN "paystackRecipientCode" TEXT;
+ALTER TABLE "vendors" ADD COLUMN IF NOT EXISTS "paystackRecipientCode" TEXT;
 
 -- AlterTable
-ALTER TABLE "vendor_payouts" ADD COLUMN "batchId" UUID,
-ADD COLUMN "recipientCode" TEXT,
-ADD COLUMN "failureReason" TEXT;
+ALTER TABLE "vendor_payouts" ADD COLUMN IF NOT EXISTS "batchId" UUID,
+ADD COLUMN IF NOT EXISTS "recipientCode" TEXT,
+ADD COLUMN IF NOT EXISTS "failureReason" TEXT;
 
 -- CreateTable
-CREATE TABLE "payout_batches" (
+CREATE TABLE IF NOT EXISTS "payout_batches" (
     "id" UUID NOT NULL DEFAULT gen_random_uuid(),
     "batchReference" TEXT NOT NULL,
     "totalAmount" DECIMAL(12,2) NOT NULL,
@@ -26,16 +29,19 @@ CREATE TABLE "payout_batches" (
 );
 
 -- CreateIndex
-CREATE UNIQUE INDEX "payout_batches_batchReference_key" ON "payout_batches"("batchReference");
+CREATE UNIQUE INDEX IF NOT EXISTS "payout_batches_batchReference_key" ON "payout_batches"("batchReference");
 
 -- CreateIndex
-CREATE INDEX "payout_batches_status_idx" ON "payout_batches"("status");
+CREATE INDEX IF NOT EXISTS "payout_batches_status_idx" ON "payout_batches"("status");
 
 -- CreateIndex
-CREATE INDEX "payout_batches_batchReference_idx" ON "payout_batches"("batchReference");
+CREATE INDEX IF NOT EXISTS "payout_batches_batchReference_idx" ON "payout_batches"("batchReference");
 
 -- CreateIndex
-CREATE INDEX "vendor_payouts_batchId_idx" ON "vendor_payouts"("batchId");
+CREATE INDEX IF NOT EXISTS "vendor_payouts_batchId_idx" ON "vendor_payouts"("batchId");
 
 -- AddForeignKey
-ALTER TABLE "vendor_payouts" ADD CONSTRAINT "vendor_payouts_batchId_fkey" FOREIGN KEY ("batchId") REFERENCES "payout_batches"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+DO $$ BEGIN
+  ALTER TABLE "vendor_payouts" ADD CONSTRAINT "vendor_payouts_batchId_fkey" FOREIGN KEY ("batchId") REFERENCES "payout_batches"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;

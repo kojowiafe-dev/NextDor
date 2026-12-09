@@ -3,33 +3,42 @@ ALTER TYPE "StockStatus" ADD VALUE IF NOT EXISTS 'BACKORDER';
 ALTER TYPE "StockStatus" ADD VALUE IF NOT EXISTS 'PRE_ORDER';
 
 -- CreateEnum
-CREATE TYPE "StockMovementType" AS ENUM ('RECEIVE', 'ORDER_RESERVED', 'ORDER_FULFILLED', 'ORDER_CANCELLED', 'RESTOCK', 'RETURN_RESTOCK', 'TRANSFER_IN', 'TRANSFER_OUT', 'MANUAL_ADJUSTMENT');
+DO $$ BEGIN
+  CREATE TYPE "StockMovementType" AS ENUM ('RECEIVE', 'ORDER_RESERVED', 'ORDER_FULFILLED', 'ORDER_CANCELLED', 'RESTOCK', 'RETURN_RESTOCK', 'TRANSFER_IN', 'TRANSFER_OUT', 'MANUAL_ADJUSTMENT');
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
 
 -- CreateEnum
-CREATE TYPE "StockAlertType" AS ENUM ('LOW_STOCK', 'OUT_OF_STOCK', 'BACKORDER_THRESHOLD');
+DO $$ BEGIN
+  CREATE TYPE "StockAlertType" AS ENUM ('LOW_STOCK', 'OUT_OF_STOCK', 'BACKORDER_THRESHOLD');
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
 
 -- CreateEnum
-CREATE TYPE "StockAlertStatus" AS ENUM ('ACTIVE', 'ACKNOWLEDGED', 'RESOLVED');
+DO $$ BEGIN
+  CREATE TYPE "StockAlertStatus" AS ENUM ('ACTIVE', 'ACKNOWLEDGED', 'RESOLVED');
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
 
 -- AlterTable
-ALTER TABLE "vendors" ADD COLUMN "lowStockAlertEmail" TEXT,
-ADD COLUMN "lowStockAlertPhone" TEXT,
-ADD COLUMN "enableLowStockAlerts" BOOLEAN NOT NULL DEFAULT true;
+ALTER TABLE "vendors" ADD COLUMN IF NOT EXISTS "lowStockAlertEmail" TEXT,
+ADD COLUMN IF NOT EXISTS "lowStockAlertPhone" TEXT,
+ADD COLUMN IF NOT EXISTS "enableLowStockAlerts" BOOLEAN NOT NULL DEFAULT true;
 
 -- AlterTable
-ALTER TABLE "products" ADD COLUMN "allowBackorder" BOOLEAN NOT NULL DEFAULT false,
-ADD COLUMN "backorderLimit" INTEGER,
-ADD COLUMN "backorderCount" INTEGER NOT NULL DEFAULT 0,
-ADD COLUMN "expectedRestockDate" TIMESTAMP(3),
-ADD COLUMN "isPreOrder" BOOLEAN NOT NULL DEFAULT false,
-ADD COLUMN "preOrderReleaseDate" TIMESTAMP(3);
+ALTER TABLE "products" ADD COLUMN IF NOT EXISTS "allowBackorder" BOOLEAN NOT NULL DEFAULT false,
+ADD COLUMN IF NOT EXISTS "backorderLimit" INTEGER,
+ADD COLUMN IF NOT EXISTS "backorderCount" INTEGER NOT NULL DEFAULT 0,
+ADD COLUMN IF NOT EXISTS "expectedRestockDate" TIMESTAMP(3),
+ADD COLUMN IF NOT EXISTS "isPreOrder" BOOLEAN NOT NULL DEFAULT false,
+ADD COLUMN IF NOT EXISTS "preOrderReleaseDate" TIMESTAMP(3);
 
 -- AlterTable
-ALTER TABLE "order_items" ADD COLUMN "warehouseId" UUID,
-ADD COLUMN "isBackorder" BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE "order_items" ADD COLUMN IF NOT EXISTS "warehouseId" UUID,
+ADD COLUMN IF NOT EXISTS "isBackorder" BOOLEAN NOT NULL DEFAULT false;
 
 -- CreateTable
-CREATE TABLE "warehouses" (
+CREATE TABLE IF NOT EXISTS "warehouses" (
     "id" UUID NOT NULL DEFAULT gen_random_uuid(),
     "vendorId" UUID,
     "name" TEXT NOT NULL,
@@ -50,7 +59,7 @@ CREATE TABLE "warehouses" (
 );
 
 -- CreateTable
-CREATE TABLE "warehouse_stocks" (
+CREATE TABLE IF NOT EXISTS "warehouse_stocks" (
     "id" UUID NOT NULL DEFAULT gen_random_uuid(),
     "warehouseId" UUID NOT NULL,
     "productId" UUID NOT NULL,
@@ -67,7 +76,7 @@ CREATE TABLE "warehouse_stocks" (
 );
 
 -- CreateTable
-CREATE TABLE "stock_movements" (
+CREATE TABLE IF NOT EXISTS "stock_movements" (
     "id" UUID NOT NULL DEFAULT gen_random_uuid(),
     "warehouseId" UUID NOT NULL,
     "productId" UUID NOT NULL,
@@ -84,7 +93,7 @@ CREATE TABLE "stock_movements" (
 );
 
 -- CreateTable
-CREATE TABLE "stock_alerts" (
+CREATE TABLE IF NOT EXISTS "stock_alerts" (
     "id" UUID NOT NULL DEFAULT gen_random_uuid(),
     "warehouseId" UUID NOT NULL,
     "productId" UUID NOT NULL,
@@ -104,47 +113,74 @@ CREATE TABLE "stock_alerts" (
 );
 
 -- CreateIndex
-CREATE UNIQUE INDEX "warehouses_code_key" ON "warehouses"("code");
-CREATE INDEX "warehouses_vendorId_idx" ON "warehouses"("vendorId");
-CREATE INDEX "warehouses_city_idx" ON "warehouses"("city");
-CREATE INDEX "warehouses_region_idx" ON "warehouses"("region");
-CREATE INDEX "warehouses_code_idx" ON "warehouses"("code");
+CREATE UNIQUE INDEX IF NOT EXISTS "warehouses_code_key" ON "warehouses"("code");
+CREATE INDEX IF NOT EXISTS "warehouses_vendorId_idx" ON "warehouses"("vendorId");
+CREATE INDEX IF NOT EXISTS "warehouses_city_idx" ON "warehouses"("city");
+CREATE INDEX IF NOT EXISTS "warehouses_region_idx" ON "warehouses"("region");
+CREATE INDEX IF NOT EXISTS "warehouses_code_idx" ON "warehouses"("code");
 
 -- CreateIndex
-CREATE UNIQUE INDEX "warehouse_stocks_warehouseId_productId_key" ON "warehouse_stocks"("warehouseId", "productId");
-CREATE INDEX "warehouse_stocks_warehouseId_idx" ON "warehouse_stocks"("warehouseId");
-CREATE INDEX "warehouse_stocks_productId_idx" ON "warehouse_stocks"("productId");
+CREATE UNIQUE INDEX IF NOT EXISTS "warehouse_stocks_warehouseId_productId_key" ON "warehouse_stocks"("warehouseId", "productId");
+CREATE INDEX IF NOT EXISTS "warehouse_stocks_warehouseId_idx" ON "warehouse_stocks"("warehouseId");
+CREATE INDEX IF NOT EXISTS "warehouse_stocks_productId_idx" ON "warehouse_stocks"("productId");
 
 -- CreateIndex
-CREATE INDEX "stock_movements_warehouseId_idx" ON "stock_movements"("warehouseId");
-CREATE INDEX "stock_movements_productId_idx" ON "stock_movements"("productId");
-CREATE INDEX "stock_movements_type_idx" ON "stock_movements"("type");
-CREATE INDEX "stock_movements_createdAt_idx" ON "stock_movements"("createdAt");
+CREATE INDEX IF NOT EXISTS "stock_movements_warehouseId_idx" ON "stock_movements"("warehouseId");
+CREATE INDEX IF NOT EXISTS "stock_movements_productId_idx" ON "stock_movements"("productId");
+CREATE INDEX IF NOT EXISTS "stock_movements_type_idx" ON "stock_movements"("type");
+CREATE INDEX IF NOT EXISTS "stock_movements_createdAt_idx" ON "stock_movements"("createdAt");
 
 -- CreateIndex
-CREATE INDEX "stock_alerts_warehouseId_idx" ON "stock_alerts"("warehouseId");
-CREATE INDEX "stock_alerts_productId_idx" ON "stock_alerts"("productId");
-CREATE INDEX "stock_alerts_vendorId_idx" ON "stock_alerts"("vendorId");
-CREATE INDEX "stock_alerts_status_idx" ON "stock_alerts"("status");
+CREATE INDEX IF NOT EXISTS "stock_alerts_warehouseId_idx" ON "stock_alerts"("warehouseId");
+CREATE INDEX IF NOT EXISTS "stock_alerts_productId_idx" ON "stock_alerts"("productId");
+CREATE INDEX IF NOT EXISTS "stock_alerts_vendorId_idx" ON "stock_alerts"("vendorId");
+CREATE INDEX IF NOT EXISTS "stock_alerts_status_idx" ON "stock_alerts"("status");
 
 -- CreateIndex
-CREATE INDEX "order_items_warehouseId_idx" ON "order_items"("warehouseId");
+CREATE INDEX IF NOT EXISTS "order_items_warehouseId_idx" ON "order_items"("warehouseId");
 
 -- AddForeignKey
-ALTER TABLE "warehouses" ADD CONSTRAINT "warehouses_vendorId_fkey" FOREIGN KEY ("vendorId") REFERENCES "vendors"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+DO $$ BEGIN
+  ALTER TABLE "warehouses" ADD CONSTRAINT "warehouses_vendorId_fkey" FOREIGN KEY ("vendorId") REFERENCES "vendors"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
 
 -- AddForeignKey
-ALTER TABLE "warehouse_stocks" ADD CONSTRAINT "warehouse_stocks_warehouseId_fkey" FOREIGN KEY ("warehouseId") REFERENCES "warehouses"("id") ON DELETE CASCADE ON UPDATE CASCADE;
-ALTER TABLE "warehouse_stocks" ADD CONSTRAINT "warehouse_stocks_productId_fkey" FOREIGN KEY ("productId") REFERENCES "products"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+DO $$ BEGIN
+  ALTER TABLE "warehouse_stocks" ADD CONSTRAINT "warehouse_stocks_warehouseId_fkey" FOREIGN KEY ("warehouseId") REFERENCES "warehouses"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+DO $$ BEGIN
+  ALTER TABLE "warehouse_stocks" ADD CONSTRAINT "warehouse_stocks_productId_fkey" FOREIGN KEY ("productId") REFERENCES "products"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
 
 -- AddForeignKey
-ALTER TABLE "stock_movements" ADD CONSTRAINT "stock_movements_warehouseId_fkey" FOREIGN KEY ("warehouseId") REFERENCES "warehouses"("id") ON DELETE CASCADE ON UPDATE CASCADE;
-ALTER TABLE "stock_movements" ADD CONSTRAINT "stock_movements_productId_fkey" FOREIGN KEY ("productId") REFERENCES "products"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+DO $$ BEGIN
+  ALTER TABLE "stock_movements" ADD CONSTRAINT "stock_movements_warehouseId_fkey" FOREIGN KEY ("warehouseId") REFERENCES "warehouses"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+DO $$ BEGIN
+  ALTER TABLE "stock_movements" ADD CONSTRAINT "stock_movements_productId_fkey" FOREIGN KEY ("productId") REFERENCES "products"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
 
 -- AddForeignKey
-ALTER TABLE "stock_alerts" ADD CONSTRAINT "stock_alerts_warehouseId_fkey" FOREIGN KEY ("warehouseId") REFERENCES "warehouses"("id") ON DELETE CASCADE ON UPDATE CASCADE;
-ALTER TABLE "stock_alerts" ADD CONSTRAINT "stock_alerts_productId_fkey" FOREIGN KEY ("productId") REFERENCES "products"("id") ON DELETE CASCADE ON UPDATE CASCADE;
-ALTER TABLE "stock_alerts" ADD CONSTRAINT "stock_alerts_vendorId_fkey" FOREIGN KEY ("vendorId") REFERENCES "vendors"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+DO $$ BEGIN
+  ALTER TABLE "stock_alerts" ADD CONSTRAINT "stock_alerts_warehouseId_fkey" FOREIGN KEY ("warehouseId") REFERENCES "warehouses"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+DO $$ BEGIN
+  ALTER TABLE "stock_alerts" ADD CONSTRAINT "stock_alerts_productId_fkey" FOREIGN KEY ("productId") REFERENCES "products"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+DO $$ BEGIN
+  ALTER TABLE "stock_alerts" ADD CONSTRAINT "stock_alerts_vendorId_fkey" FOREIGN KEY ("vendorId") REFERENCES "vendors"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
 
 -- AddForeignKey
-ALTER TABLE "order_items" ADD CONSTRAINT "order_items_warehouseId_fkey" FOREIGN KEY ("warehouseId") REFERENCES "warehouses"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+DO $$ BEGIN
+  ALTER TABLE "order_items" ADD CONSTRAINT "order_items_warehouseId_fkey" FOREIGN KEY ("warehouseId") REFERENCES "warehouses"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
