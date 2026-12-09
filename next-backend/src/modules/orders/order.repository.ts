@@ -232,6 +232,24 @@ export class OrderRepository {
   }
 
   /**
+   * Orders a user may see: their own, plus guest orders placed with their email
+   * address, but only once they have proven they own that address. An account
+   * whose email was never proven (registered by someone else, or verified only
+   * by WhatsApp) must not see guest orders, which carry names, phone numbers
+   * and delivery addresses.
+   */
+  private async ownedByUser(userId: string): Promise<Prisma.OrderWhereInput> {
+    const user = await prisma.user.findUnique({
+      where: { id: userId },
+      select: { email: true, emailVerifiedAt: true },
+    });
+    if (!user?.email || !user.emailVerifiedAt) return { userId };
+    return {
+      OR: [{ userId }, { guestEmail: { equals: user.email, mode: "insensitive" } }],
+    };
+  }
+
+  /**
    * Lists orders for a specific user, newest first.
    * Includes items for the order card preview.
    */
@@ -242,19 +260,7 @@ export class OrderRepository {
   ): Promise<{ orders: Order[]; total: number }> {
     const skip = (page - 1) * limit;
 
-    const user = await prisma.user.findUnique({
-      where: { id: userId },
-      select: { email: true },
-    });
-
-    const where: Prisma.OrderWhereInput = user?.email
-      ? {
-          OR: [
-            { userId },
-            { guestEmail: { equals: user.email, mode: "insensitive" } },
-          ],
-        }
-      : { userId };
+    const where = await this.ownedByUser(userId);
 
     const [orders, total] = await Promise.all([
       prisma.order.findMany({
@@ -296,16 +302,7 @@ export class OrderRepository {
   async findByIdOrNumber(numberOrId: string, userId?: string) {
     const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(numberOrId);
 
-    let userClause: Prisma.OrderWhereInput = {};
-    if (userId) {
-      const user = await prisma.user.findUnique({
-        where: { id: userId },
-        select: { email: true },
-      });
-      userClause = user?.email
-        ? { OR: [{ userId }, { guestEmail: { equals: user.email, mode: "insensitive" } }] }
-        : { userId };
-    }
+    const userClause: Prisma.OrderWhereInput = userId ? await this.ownedByUser(userId) : {};
 
     return prisma.order.findFirst({
       where: {
