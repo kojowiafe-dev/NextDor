@@ -1,5 +1,7 @@
 /**
- * Regression: a webhook must only be marked processed if its work committed.
+ * PaymentService / PayoutService regression tests (no database needed).
+ *
+ * Webhooks: an event must only be marked processed if its work committed.
  *
  * Previously the ProcessedWebhookEvent row was inserted BEFORE settlement, outside
  * the transaction. If settlement then failed (DB blip, tx timeout), every Paystack
@@ -223,5 +225,46 @@ describe("Paystack transfer webhooks (vendor payouts)", () => {
     await service.handleTransferWebhook(success as any);
 
     expect(h.ledger.entryG_PayoutConfirmed).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("Payment initialization response", () => {
+  it("never returns the customer's email (anonymous callers can reach this endpoint)", async () => {
+    const order = {
+      id: "order-9",
+      number: "ND-00009",
+      total: "50.00",
+      status: "PLACED",
+      paymentStatus: "PENDING",
+      userId: "user-9",
+      user: { email: "victim@example.com", name: "Victim", phone: null },
+      guestEmail: null,
+      payments: [],
+    };
+    const repo = {
+      findOrderByNumber: vi.fn(async () => order),
+      createPending: vi.fn(async () => ({})),
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => ({
+        json: async () => ({
+          status: true,
+          data: { authorization_url: "https://checkout.paystack.com/x", access_code: "ac_1" },
+        }),
+      })),
+    );
+
+    try {
+      // caller = null → anonymous, exactly what an enumerating attacker would send
+      const result = await new PaymentService(repo as any).initialize("ND-00009", {}, null);
+      expect(result).not.toHaveProperty("email");
+      expect(JSON.stringify(result)).not.toContain("victim@example.com");
+      // The email is still sent to Paystack, where it belongs.
+      const [, init] = (globalThis.fetch as any).mock.calls[0];
+      expect(JSON.parse(init.body).email).toBe("victim@example.com");
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
