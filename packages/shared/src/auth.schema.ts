@@ -41,7 +41,8 @@ export const registerSchema = z.object({
     .string()
     .regex(/^\+?[0-9\s\-()]{7,20}$/, "Please enter a valid phone number")
     .optional(),
-  preferredOtpChannel: z.enum(["email", "whatsapp"]).default("email").optional(),
+  /** Ignored: auth codes go by email only. Still accepted so older clients are not rejected. */
+  preferredOtpChannel: z.enum(["email", "whatsapp"]).optional(),
   whatsappOptIn: z.boolean().default(true).optional(),
 });
 
@@ -67,12 +68,14 @@ export const verifyEmailSchema = z.object({
 export const resendCodeSchema = z.object({
   email: z.string().email().transform((v) => v.toLowerCase().trim()),
   type: z.enum(["VERIFY_EMAIL", "RESET_PASSWORD"]).default("VERIFY_EMAIL"),
-  preferredOtpChannel: z.enum(["email", "whatsapp"]).default("email").optional(),
+  /** Ignored: auth codes go by email only. Still accepted so older clients are not rejected. */
+  preferredOtpChannel: z.enum(["email", "whatsapp"]).optional(),
 });
 
 export const forgotPasswordSchema = z.object({
   email: z.string().email().transform((v) => v.toLowerCase().trim()),
-  preferredOtpChannel: z.enum(["email", "whatsapp"]).default("email").optional(),
+  /** Ignored: auth codes go by email only. Still accepted so older clients are not rejected. */
+  preferredOtpChannel: z.enum(["email", "whatsapp"]).optional(),
 });
 
 export const resetPasswordSchema = z.object({

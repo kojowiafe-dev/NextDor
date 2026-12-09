@@ -28,7 +28,6 @@ import {
 import { UserRepository } from "./user.repository.js";
 import { EmailService } from "../../lib/email.js";
 import { dispatchEmailAsync } from "../../lib/email.queue.js";
-import { WhatsAppService } from "../../lib/whatsapp.js";
 import type { User } from "@prisma/client";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -109,16 +108,19 @@ export class AuthService {
   public static signAccessToken = signAccessToken;
 
   /**
-   * Register a new customer account and dispatch a 6-digit verification code (Email or WhatsApp).
+   * Register a new customer account and email a 6-digit verification code.
+   *
+   * Auth codes go by email only. WhatsApp delivery is switched off until a
+   * provider is configured and tested: without one, WhatsApp codes were never
+   * delivered, and only an emailed code proves the person owns the address.
    */
   async register(input: {
     name: string;
     email: string;
     password: string;
     phone?: string;
-    preferredOtpChannel?: "email" | "whatsapp";
     whatsappOptIn?: boolean;
-  }): Promise<{ user: AuthUser; requiresVerification: boolean; email: string; otpChannel: "email" | "whatsapp" }> {
+  }): Promise<{ user: AuthUser; requiresVerification: boolean; email: string; otpChannel: "email" }> {
     const normalizedEmail = input.email.toLowerCase().trim();
     const existing = await this.userRepo.findByEmail(normalizedEmail);
     if (existing) {
@@ -149,40 +151,28 @@ export class AuthService {
     const codeHash = await bcrypt.hash(code, 10);
     const expiresAt = new Date(Date.now() + 15 * 60 * 1000); // 15 mins
 
-    const otpChannel = input.preferredOtpChannel === "whatsapp" && input.phone ? "whatsapp" : "email";
-
     await this.userRepo.createAuthCode({
       email: normalizedEmail,
       codeHash,
       type: "VERIFY_EMAIL",
       expiresAt,
-      channel: otpChannel,
+      channel: "email",
     });
 
-    if (otpChannel === "whatsapp" && input.phone) {
-      await WhatsAppService.sendOtp(
-        input.phone,
-        code,
-        "verification",
-        { email: normalizedEmail, name: user.name }
-      );
-      logger.info({ userId: user.id, phone: input.phone }, "auth: verification code dispatched on register via WhatsApp");
-    } else {
-      // FIX #13: Send verification email asynchronously via queue (non-blocking)
-      await dispatchEmailAsync({
-        type: "verification",
-        email: normalizedEmail,
-        name: user.name,
-        code,
-      });
-      logger.info({ userId: user.id, email: normalizedEmail }, "auth: verification code dispatched on register via email");
-    }
+    // FIX #13: Send verification email asynchronously via queue (non-blocking)
+    await dispatchEmailAsync({
+      type: "verification",
+      email: normalizedEmail,
+      name: user.name,
+      code,
+    });
+    logger.info({ userId: user.id, email: normalizedEmail }, "auth: verification code dispatched on register via email");
 
     return {
       user: this._safeUser(user),
       requiresVerification: true,
       email: normalizedEmail,
-      otpChannel,
+      otpChannel: "email",
     };
   }
 
@@ -242,12 +232,11 @@ export class AuthService {
   }
 
   /**
-   * Resends a 6-digit verification code with a 60-second cooldown rate limit (Email or WhatsApp).
+   * Emails a new 6-digit verification code, at most once every 60 seconds.
    */
   async resendVerificationCode(
     email: string,
-    preferredOtpChannel?: "email" | "whatsapp"
-  ): Promise<{ success: boolean; message: string; channel: "email" | "whatsapp" }> {
+  ): Promise<{ success: boolean; message: string; channel: "email" }> {
     const normalizedEmail = email.toLowerCase().trim();
     const user = await this.userRepo.findByEmail(normalizedEmail);
     if (!user) {
@@ -268,58 +257,38 @@ export class AuthService {
     const codeHash = await bcrypt.hash(code, 10);
     const expiresAt = new Date(Date.now() + 15 * 60 * 1000); // 15 mins
 
-    const channel = preferredOtpChannel === "whatsapp" && user.phone ? "whatsapp" : "email";
-
     await this.userRepo.createAuthCode({
       email: normalizedEmail,
       codeHash,
       type: "VERIFY_EMAIL",
       expiresAt,
-      channel,
+      channel: "email",
     });
 
-    if (channel === "whatsapp" && user.phone) {
-      await WhatsAppService.sendOtp(
-        user.phone,
-        code,
-        "verification",
-        { email: normalizedEmail, name: user.name }
-      );
-      logger.info({ email: normalizedEmail, phone: user.phone }, "auth: verification code resent via WhatsApp");
-      return {
-        success: true,
-        message: "A new 6-digit verification code has been sent to your WhatsApp.",
-        channel: "whatsapp",
-      };
-    } else {
-      // FIX #13: Asynchronously dispatch verification email
-      await dispatchEmailAsync({
-        type: "verification",
-        email: normalizedEmail,
-        name: user.name,
-        code,
-      });
-      logger.info({ email: normalizedEmail }, "auth: verification code resent via email");
+    // FIX #13: Asynchronously dispatch verification email
+    await dispatchEmailAsync({
+      type: "verification",
+      email: normalizedEmail,
+      name: user.name,
+      code,
+    });
+    logger.info({ email: normalizedEmail }, "auth: verification code resent via email");
 
-      return {
-        success: true,
-        message: "A new 6-digit verification code has been sent to your email.",
-        channel: "email",
-      };
-    }
+    return {
+      success: true,
+      message: "A new 6-digit verification code has been sent to your email.",
+      channel: "email",
+    };
   }
 
   /**
-   * Sends a 6-digit password reset recovery code to the user's email or WhatsApp.
+   * Emails a 6-digit password reset code to the account's address.
    */
   async forgotPassword(
     email: string,
-    preferredOtpChannel?: "email" | "whatsapp"
-  ): Promise<{ success: boolean; message: string; channel: "email" | "whatsapp" }> {
+  ): Promise<{ success: boolean; message: string; channel: "email" }> {
     const normalizedEmail = email.toLowerCase().trim();
     const user = await this.userRepo.findByEmail(normalizedEmail);
-
-    let channel: "email" | "whatsapp" = "email";
 
     if (user && !user.deletedAt) {
       // 60-second cooldown
@@ -329,44 +298,30 @@ export class AuthService {
         const codeHash = await bcrypt.hash(code, 10);
         const expiresAt = new Date(Date.now() + 15 * 60 * 1000); // 15 mins
 
-        if (preferredOtpChannel === "whatsapp" && user.phone) channel = "whatsapp";
-
         await this.userRepo.createAuthCode({
           email: normalizedEmail,
           codeHash,
           type: "RESET_PASSWORD",
           expiresAt,
-          channel,
+          channel: "email",
         });
 
-        if (channel === "whatsapp" && user.phone) {
-          await WhatsAppService.sendOtp(
-            user.phone,
-            code,
-            "password_reset",
-            { email: normalizedEmail, name: user.name }
-          );
-          logger.info({ email: normalizedEmail, phone: user.phone }, "auth: password reset code dispatched via WhatsApp");
-        } else {
-          // FIX #13: Asynchronously dispatch password reset email
-          await dispatchEmailAsync({
-            type: "password_reset",
-            email: normalizedEmail,
-            name: user.name,
-            code,
-          });
-          logger.info({ email: normalizedEmail }, "auth: password reset code dispatched via email");
-        }
+        // FIX #13: Asynchronously dispatch password reset email
+        await dispatchEmailAsync({
+          type: "password_reset",
+          email: normalizedEmail,
+          name: user.name,
+          code,
+        });
+        logger.info({ email: normalizedEmail }, "auth: password reset code dispatched via email");
       }
     }
 
-    // Always return generic success to prevent account enumeration
+    // Always return the same generic success to prevent account enumeration
     return {
       success: true,
-      message: channel === "whatsapp"
-        ? "If an account exists, a password reset code has been sent to your WhatsApp."
-        : "If an account exists with this email address, a password reset code has been sent to your email.",
-      channel,
+      message: "If an account exists with this email address, a password reset code has been sent to your email.",
+      channel: "email",
     };
   }
 

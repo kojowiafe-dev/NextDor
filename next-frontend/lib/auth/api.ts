@@ -40,7 +40,6 @@ export type SignUpPayload = {
   email: string;
   password: string;
   phone?: string;
-  preferredOtpChannel?: "email" | "whatsapp";
   whatsappOptIn?: boolean;
 };
 
@@ -150,7 +149,7 @@ export type SignUpResult = {
   user: AuthUser;
   requiresVerification: boolean;
   email: string;
-  otpChannel?: "email" | "whatsapp";
+  otpChannel?: "email";
 };
 
 /**
@@ -226,12 +225,11 @@ export async function verifyEmail(payload: { email: string; code: string }): Pro
 export async function resendCode(
   email: string,
   type: "VERIFY_EMAIL" | "RESET_PASSWORD" = "VERIFY_EMAIL",
-  preferredOtpChannel?: "email" | "whatsapp"
-): Promise<{ success: boolean; message: string; channel?: "email" | "whatsapp" }> {
+): Promise<{ success: boolean; message: string; channel?: "email" }> {
   const res = await fetch(`${API_BASE}/auth/resend-code`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ email, type, preferredOtpChannel }),
+    body: JSON.stringify({ email, type }),
   });
 
   const json = await res.json();
@@ -246,12 +244,11 @@ export async function resendCode(
  */
 export async function forgotPassword(
   email: string,
-  preferredOtpChannel?: "email" | "whatsapp"
-): Promise<{ success: boolean; message: string; channel?: "email" | "whatsapp" }> {
+): Promise<{ success: boolean; message: string; channel?: "email" }> {
   const res = await fetch(`${API_BASE}/auth/forgot-password`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ email, preferredOtpChannel }),
+    body: JSON.stringify({ email }),
   });
 
   const json = await res.json();
