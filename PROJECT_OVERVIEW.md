@@ -349,9 +349,9 @@ WOOCOMMERCE_STORE_URL=https://www.nextdor.online/wp-json/wc/store/v1
 
 # ─── Cloudinary Image Hosting ─────────────
 CLOUDINARY_CLOUD_NAME=mq17etnb
-CLOUDINARY_API_KEY=536664647454792
-CLOUDINARY_API_SECRET=VzaEvbCJW8KHmd_IwCYAr3h34-U
-CLOUDINARY_URL=cloudinary://536664647454792:VzaEvbCJW8KHmd_IwCYAr3h34-U@mq17etnb
+CLOUDINARY_API_KEY=your_api_key
+CLOUDINARY_API_SECRET=your_api_secret
+CLOUDINARY_URL=cloudinary://your_api_key:your_api_secret@mq17etnb
 ```
 
 ### Frontend (`next-frontend/.env.local`)
@@ -362,9 +362,9 @@ WOOCOMMERCE_STORE_URL=https://www.nextdor.online/wp-json/wc/store/v1
 # ─── Cloudinary Image Hosting ─────────────
 NEXT_PUBLIC_CLOUDINARY_CLOUD_NAME=mq17etnb
 CLOUDINARY_CLOUD_NAME=mq17etnb
-CLOUDINARY_API_KEY=536664647454792
-CLOUDINARY_API_SECRET=VzaEvbCJW8KHmd_IwCYAr3h34-U
-CLOUDINARY_URL=cloudinary://536664647454792:VzaEvbCJW8KHmd_IwCYAr3h34-U@mq17etnb
+CLOUDINARY_API_KEY=your_api_key
+CLOUDINARY_API_SECRET=your_api_secret
+CLOUDINARY_URL=cloudinary://your_api_key:your_api_secret@mq17etnb
 ```
 
 ---
