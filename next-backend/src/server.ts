@@ -115,14 +115,6 @@ async function main() {
   try {
     await prisma.$connect();
     logger.info("⚡ Database connection pool established (Neon Serverless)");
-
-    // Ensure order_number_seq PostgreSQL sequence exists
-    try {
-      await prisma.$executeRawUnsafe("CREATE SEQUENCE IF NOT EXISTS order_number_seq START WITH 1;");
-      logger.info("⚡ Order sequence order_number_seq verified");
-    } catch (seqErr) {
-      logger.warn({ seqErr }, "Order sequence creation notice");
-    }
   } catch (err) {
     logger.warn({ err }, "Initial database pool warm-up deferred — will connect on demand");
   }

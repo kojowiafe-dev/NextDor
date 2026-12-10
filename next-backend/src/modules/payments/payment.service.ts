@@ -115,7 +115,9 @@ export class PaymentService {
           reference,
           amount: amountInPesewas,
           currency: "GHS",
-          email,
+          // SECURITY: never echo the customer's email. This endpoint accepts
+          // anonymous callers (guest checkout) and order numbers are sequential,
+          // so returning it let anyone enumerate every customer's address.
           publicKey: config.PAYSTACK_PUBLIC_KEY,
         };
       }
@@ -141,7 +143,6 @@ export class PaymentService {
       reference,
       amount: amountInPesewas,
       currency: "GHS",
-      email,
       publicKey: config.PAYSTACK_PUBLIC_KEY,
     };
   }

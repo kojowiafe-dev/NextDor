@@ -165,7 +165,7 @@ export const orderRoutes: FastifyPluginAsync = async (app) => {
         description: "Get order detail and tracking timeline",
         tags: ["Orders"],
         security: [{ bearerAuth: [] }],
-        params: { type: "object", properties: { number: { type: "string", example: "ND-00001" } } },
+        params: { type: "object", properties: { number: { type: "string", example: "ND-7K3Q9X2M4P" } } },
       },
     },
     async (req, reply) => {

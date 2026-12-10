@@ -357,8 +357,10 @@ export class OrderService {
    * Returns ONLY non-sensitive fulfilment data — no street address, phone, email, pricing or internal notes.
    */
   async getPublicTracking(number: string) {
-    const order = await this.repo.findPublicTracking(number.trim());
-    if (!order) throw new NotFoundError(`Order #${number.trim()}`);
+    // Order numbers are uppercase-only, so normalise what the customer typed.
+    const normalized = number.trim().toUpperCase();
+    const order = await this.repo.findPublicTracking(normalized);
+    if (!order) throw new NotFoundError(`Order #${normalized}`);
 
     const shipping = (order.shippingAddress || {}) as any;
 

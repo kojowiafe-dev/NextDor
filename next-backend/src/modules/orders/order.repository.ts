@@ -12,6 +12,7 @@
  * conflicts), the entire operation is rolled back atomically.
  */
 
+import crypto from "node:crypto";
 import { prisma } from "../../lib/prisma.js";
 import { isCodOrder } from "./cod.utils.js";
 import { ConflictError, UnprocessableError } from "../../lib/errors.js";
@@ -59,52 +60,50 @@ export type PlaceOrderInput = {
   whatsappOptIn?: boolean;
 };
 
+// ─── Order numbers ────────────────────────────────────────────────────────────
+
+/**
+ * Crockford base32: digits + uppercase letters without I, L, O, U, so numbers
+ * read aloud to support ("zero or O?") are unambiguous. 32 divides 256, so
+ * mapping a random byte with `& 31` is unbiased.
+ */
+const ORDER_NUMBER_ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+const ORDER_NUMBER_LENGTH = 10;
+
+/**
+ * Generates an UNGUESSABLE order number, e.g. ND-7K3Q9X2M4P.
+ *
+ * SECURITY: order numbers used to be sequential (ND-00001, ND-00002, ...).
+ * Several endpoints (public tracking, payment init/verify) accept an order
+ * number without login, so anyone could walk the sequence and read every
+ * order. 10 random characters (~50 bits) make enumeration infeasible.
+ * Orders created before this change keep their old numbers.
+ */
+export function generateOrderNumber(): string {
+  const bytes = crypto.randomBytes(ORDER_NUMBER_LENGTH);
+  let out = "";
+  for (const b of bytes) out += ORDER_NUMBER_ALPHABET[b & 31];
+  return `ND-${out}`;
+}
+
 // ─── Repository ───────────────────────────────────────────────────────────────
 
 export class OrderRepository {
   /**
-   * Generates a human-readable order number: ND-XXXXX (zero-padded).
+   * Returns an order number that is not already taken. See `generateOrderNumber`.
    *
-   * DESIGN DECISION: Non-transactional Sequence Generation
-   * ───────────────────────────────────────────────────────
-   * In PostgreSQL, any failed query inside a transaction block aborts the
-   * entire transaction (Error 25P02), ignoring subsequent try/catches.
-   * Because PostgreSQL sequences are natively atomic, concurrent-safe,
-   * and non-transactional, we evaluate or initialize the sequence using
-   * the root `prisma` client BEFORE entering `prisma.$transaction`.
+   * Collisions are astronomically unlikely (32^10 ≈ 1.1 × 10^15 values), but the
+   * check is cheap and keeps a clash from surfacing as a failed checkout. It runs
+   * BEFORE the transaction: a unique-constraint error inside a PostgreSQL
+   * transaction would abort the whole checkout (25P02).
    */
-  private async generateOrderNumber(): Promise<string> {
-    try {
-      const rows = await prisma.$queryRawUnsafe<Array<{ nextval: string | bigint | number }>>(
-        "SELECT nextval('order_number_seq') AS nextval"
-      );
-      if (rows && rows.length > 0 && rows[0].nextval != null) {
-        return `ND-${String(rows[0].nextval).padStart(5, "0")}`;
-      }
-    } catch {
-      // Sequence might not exist yet — create outside transaction and retry
-      try {
-        await prisma.$executeRawUnsafe("CREATE SEQUENCE IF NOT EXISTS order_number_seq START WITH 1");
-        const rows = await prisma.$queryRawUnsafe<Array<{ nextval: string | bigint | number }>>(
-          "SELECT nextval('order_number_seq') AS nextval"
-        );
-        if (rows && rows.length > 0 && rows[0].nextval != null) {
-          return `ND-${String(rows[0].nextval).padStart(5, "0")}`;
-        }
-      } catch {
-        // Fall through to database count fallback
-      }
+  private async nextOrderNumber(): Promise<string> {
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const candidate = generateOrderNumber();
+      const taken = await prisma.order.findUnique({ where: { number: candidate }, select: { id: true } });
+      if (!taken) return candidate;
     }
-
-    // Fallback: strictly clean sequential order numbers (e.g. ND-00001, ND-00002)
-    const count = await prisma.order.count();
-    let candidateSeq = count + 1;
-    let candidate = `ND-${String(candidateSeq).padStart(5, "0")}`;
-    while (await prisma.order.findUnique({ where: { number: candidate } })) {
-      candidateSeq++;
-      candidate = `ND-${String(candidateSeq).padStart(5, "0")}`;
-    }
-    return candidate;
+    throw new ConflictError("Could not allocate an order number. Please try again.");
   }
 
   /**
@@ -119,7 +118,7 @@ export class OrderRepository {
    */
   async placeOrder(input: PlaceOrderInput): Promise<Order> {
     // Generate order number BEFORE starting transaction so tx is never aborted by sequence checks
-    const orderNumber = await this.generateOrderNumber();
+    const orderNumber = await this.nextOrderNumber();
 
     return prisma.$transaction(
       async (tx: Prisma.TransactionClient) => {
