@@ -181,8 +181,11 @@ describe("E2E & Resilience: Customer Email Dispatch Subsystem", () => {
     // Dispatch all 15 concurrently
     await Promise.all(jobs.map((job) => dispatchEmailAsync(job)));
 
-    // Let in-memory workers pump and process
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    // Wait for the workers (BullMQ when Redis is up, the in-memory fallback otherwise)
+    const before = Date.now();
+    while (getEmailQueueTelemetry().processedCount === 0 && Date.now() - before < 10_000) {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
 
     const telemetry = getEmailQueueTelemetry();
     expect(telemetry.activeWorkers).toBeLessThanOrEqual(5);
