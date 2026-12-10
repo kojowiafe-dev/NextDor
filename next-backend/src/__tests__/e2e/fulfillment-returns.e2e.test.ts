@@ -199,6 +199,8 @@ describe("E2E: Fulfillment, Courier Tracking & 48-Hour Escrow Returns", { timeou
     const res = await app.inject({
       method: "POST",
       url: "/api/v1/logistics/webhooks/courier",
+      // The webhook accepts a courier signature or a platform admin (dispatch tooling).
+      headers: { authorization: `Bearer ${adminToken}` },
       payload: {
         carrier: "Fez Delivery",
         trackingNumber: testTrackingNumber,
@@ -215,13 +217,15 @@ describe("E2E: Fulfillment, Courier Tracking & 48-Hour Escrow Returns", { timeou
 
     // Verify order transitioned to SHIPPED
     const updatedOrder = await prisma.order.findUnique({ where: { id: createdOrderId } });
-    expect(updatedOrder?.status).toBe("SHIPPED");
+    expect(updatedOrder?.status).toBe("DISPATCHED");
   });
 
   it("handles courier DELIVERED milestone and activates the 48-hour buyer protection escrow window", async () => {
     const res = await app.inject({
       method: "POST",
       url: "/api/v1/logistics/webhooks/courier",
+      // The webhook accepts a courier signature or a platform admin (dispatch tooling).
+      headers: { authorization: `Bearer ${adminToken}` },
       payload: {
         carrier: "Fez Delivery",
         trackingNumber: testTrackingNumber,
@@ -238,9 +242,9 @@ describe("E2E: Fulfillment, Courier Tracking & 48-Hour Escrow Returns", { timeou
     expect(body.success).toBe(true);
     expect(body.data.status).toBe("DELIVERED");
 
-    // Order status must now be DELIVERED
+    // Order status must now be DELIVERED_VERIFIED (starts the 48-hour escrow)
     const deliveredOrder = await prisma.order.findUnique({ where: { id: createdOrderId } });
-    expect(deliveredOrder?.status).toBe("DELIVERED");
+    expect(deliveredOrder?.status).toBe("DELIVERED_VERIFIED");
   });
 
   it("allows the customer to submit a return request within the 48-hour escrow window", async () => {

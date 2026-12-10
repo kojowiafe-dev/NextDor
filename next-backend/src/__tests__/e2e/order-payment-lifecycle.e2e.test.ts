@@ -2,6 +2,7 @@ import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { buildApp } from "../../app.js";
 import type { FastifyInstance } from "fastify";
 import { prisma } from "../../lib/prisma.js";
+import { ensurePlatformStore } from "./helpers.js";
 
 describe("E2E: Order Placement, Checkout & Payment Verification Lifecycle", { timeout: 35000 }, () => {
   let app: FastifyInstance;
@@ -11,6 +12,7 @@ describe("E2E: Order Placement, Checkout & Payment Verification Lifecycle", { ti
   beforeAll(async () => {
     app = await buildApp();
     await app.ready();
+    await ensurePlatformStore();
 
     // Ensure at least one active product exists for checkout
     let product = await prisma.product.findFirst({
@@ -87,7 +89,7 @@ describe("E2E: Order Placement, Checkout & Payment Verification Lifecycle", { ti
     expect(body.success).toBe(true);
     expect(body.data.orderNumber).toBeDefined();
     testOrderNumber = body.data.orderNumber;
-    expect(body.data.status).toBe("PENDING");
+    expect(body.data.status).toBe("PLACED");
     expect(Number(body.data.total)).toBeGreaterThan(0);
   });
 
@@ -101,7 +103,7 @@ describe("E2E: Order Placement, Checkout & Payment Verification Lifecycle", { ti
     const body = JSON.parse(res.payload);
     expect(body.success).toBe(true);
     expect(body.data.orderNumber).toBe(testOrderNumber);
-    expect(body.data.status).toBe("PENDING");
+    expect(body.data.status).toBe("PLACED");
   });
 
   it("initializes Paystack transaction for the order via POST /api/v1/orders/:number/initialize-payment", async () => {

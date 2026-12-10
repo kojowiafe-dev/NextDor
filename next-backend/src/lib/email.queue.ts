@@ -198,7 +198,11 @@ try {
   emailWorker = new Worker<EmailJobData>(
     "email-dispatch",
     async (job: Job<EmailJobData>) => {
-      await processEmailJob(job.data);
+      // Throw on a non-success result so BullMQ retries the job (attempts: 3)
+      // instead of treating an unsent email as done.
+      const success = await processEmailJob(job.data);
+      if (!success) throw new Error("Email provider returned non-success status");
+      processedCount++;
     },
     { connection: redisForQueue as any }
   );

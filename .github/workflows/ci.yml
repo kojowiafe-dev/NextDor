@@ -1,0 +1,101 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    name: Backend (type-check, unit and e2e tests)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: nextdor_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+
+    # Test-only values: nothing here is a real credential. Calls to Paystack and
+    # Arkesel fail against their servers and the code falls back, as in development.
+    env:
+      NODE_ENV: test
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/nextdor_test
+      DIRECT_URL: postgresql://postgres:postgres@localhost:5432/nextdor_test
+      REDIS_URL: redis://localhost:6379
+      JWT_SECRET: ci-only-jwt-secret-0000000000000000000000000000000000000000000000
+      PAYSTACK_SECRET_KEY: sk_test_ci_only_not_a_real_key
+      PAYSTACK_PUBLIC_KEY: pk_test_ci_only_not_a_real_key
+      ARKESEL_API_KEY: ci-only-arkesel
+      CORS_ORIGINS: http://localhost:3000
+      WOOCOMMERCE_STORE_URL: https://example.com
+      CLOUDINARY_CLOUD_NAME: ci
+      CLOUDINARY_API_KEY: ci
+      CLOUDINARY_API_SECRET: ci
+
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Type-check
+        run: npx tsc --noEmit -p next-backend
+      - name: Apply migrations to an empty database
+        working-directory: next-backend
+        run: npx prisma migrate deploy
+      - name: Migrations match the Prisma schema
+        working-directory: next-backend
+        # Fails if a schema change was made without a migration. The only
+        # accepted difference is the retired enum values kept on purpose
+        # (see migration 20261208000000_catch_up_enum_values).
+        run: |
+          npx prisma migrate diff --from-url "$DATABASE_URL" --to-schema-datamodel prisma/schema.prisma --script > drift.sql
+          if grep -vE '^\s*$|^--' drift.sql \
+            | grep -vE '^(BEGIN|COMMIT);$' \
+            | grep -vE '"(PaymentStatus|PayoutBatchStatus|PayoutStatus)(_new|_old)?"' \
+            | grep -vE '^ALTER TABLE "(orders|payout_batches|vendor_payouts)" ALTER COLUMN "(paymentStatus|status)" (DROP|SET) DEFAULT' ; then
+            echo "::error::prisma/schema.prisma has changes with no migration:"; cat drift.sql; exit 1
+          fi
+      - name: Unit and e2e tests
+        working-directory: next-backend
+        run: npx vitest run
+
+  frontend:
+    name: Frontend (type-check and lint)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Type-check
+        working-directory: next-frontend
+        run: npx tsc --noEmit
+      - name: Lint (errors fail the build; warnings are reported)
+        working-directory: next-frontend
+        run: npx eslint .
