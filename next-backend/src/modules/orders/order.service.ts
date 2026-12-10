@@ -118,6 +118,21 @@ export class OrderService {
   }
 
   /**
+   * The account a guest order placed with this email should be attached to.
+   * Only an account whose holder has proven they own the address qualifies.
+   * Otherwise anyone could register someone else's email first and collect
+   * that person's guest orders. An order left unattached still shows up in the
+   * account once its email is proven (see OrderRepository.ownedByUser).
+   */
+  async accountForGuestEmail(email: string): Promise<string | undefined> {
+    const user = await prisma.user.findUnique({
+      where: { email },
+      select: { id: true, emailVerifiedAt: true },
+    });
+    return user?.emailVerifiedAt ? user.id : undefined;
+  }
+
+  /**
    * Checkout — validates cart, snapshots prices, splits by vendor, persists.
    */
   async checkout(input: CheckoutInput) {
@@ -131,19 +146,9 @@ export class OrderService {
       throw new BadRequestError("An email address or signed-in customer account is required for checkout.");
     }
 
-    let finalUserId: string | undefined = input.userId;
     const cleanGuestEmail = input.guestEmail ? input.guestEmail.toLowerCase().trim() : undefined;
-
-    // If guest checked out with an email that belongs to a registered user, link the order
-    if (!finalUserId && cleanGuestEmail) {
-      const existingUser = await prisma.user.findUnique({
-        where: { email: cleanGuestEmail },
-        select: { id: true },
-      });
-      if (existingUser) {
-        finalUserId = existingUser.id;
-      }
-    }
+    const finalUserId: string | undefined =
+      input.userId ?? (cleanGuestEmail ? await this.accountForGuestEmail(cleanGuestEmail) : undefined);
 
     // FIX #7: Coupon validation guard
     // Reject unknown or unconfigured coupons so customers are never silently charged full price.
