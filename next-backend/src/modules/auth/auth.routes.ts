@@ -248,7 +248,17 @@ export const authRoutes: FastifyPluginAsync = async (app) => {
     async (req, reply) => {
       const body = changePasswordSchema.parse(req.body);
       const result = await authService.changePassword(req.authUser!.userId, body);
-      return reply.send({ success: true, message: result.message });
+      // Every other session has just been revoked; this device gets a new one.
+      return reply
+        .setCookie(REFRESH_COOKIE_NAME, result.tokens.refreshToken, refreshCookieOptions(REFRESH_MAX_AGE))
+        .send({
+          success: true,
+          message: result.message,
+          data: {
+            accessToken: result.tokens.accessToken,
+            refreshToken: result.tokens.refreshToken,
+          },
+        });
     },
   );
 

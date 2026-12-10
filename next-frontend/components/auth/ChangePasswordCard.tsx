@@ -61,7 +61,7 @@ export function ChangePasswordCard({
   title?: string;
   subtitle?: string;
 }) {
-  const { token } = useAuth();
+  const { token, user, setSession } = useAuth();
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
@@ -105,6 +105,8 @@ export function ChangePasswordCard({
     setIsSubmitting(true);
     try {
       const res = await changePasswordApi(token, { currentPassword, newPassword });
+      // Every other session was just ended; keep this one with the new tokens.
+      if (res.accessToken && user) setSession(user, res.accessToken, res.refreshToken);
       setCurrentPassword("");
       setNewPassword("");
       setConfirmPassword("");

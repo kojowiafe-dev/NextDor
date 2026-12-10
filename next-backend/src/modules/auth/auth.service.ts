@@ -396,12 +396,13 @@ export class AuthService {
 
   /**
    * Changes the authenticated user's password after verifying their current password,
-   * then revokes all active refresh tokens.
+   * signs the user out everywhere, and returns a fresh session for the device that
+   * made the change so it stays signed in.
    */
   async changePassword(
     userId: string,
     input: { currentPassword: string; newPassword: string }
-  ): Promise<{ success: boolean; message: string }> {
+  ): Promise<{ success: boolean; message: string; tokens: AuthTokens }> {
     const user = await this.userRepo.findById(userId);
     if (!user || user.deletedAt) {
       throw new NotFoundError("Account not found");
@@ -425,12 +426,14 @@ export class AuthService {
     const passwordHash = await bcrypt.hash(input.newPassword, 12);
     await this.userRepo.updatePassword(user.id, passwordHash);
     await this.userRepo.revokeAllUserTokens(user.id);
+    const tokens = await this._issueTokens(user.id);
 
     logger.info({ userId: user.id, role: user.role }, "auth: password changed successfully");
 
     return {
       success: true,
-      message: "Password updated successfully.",
+      message: "Password updated successfully. Other devices have been signed out.",
+      tokens,
     };
   }
 
