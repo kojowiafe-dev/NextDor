@@ -1,17 +1,31 @@
--- CreateEnum
-CREATE TYPE "ReturnReason" AS ENUM ('DAMAGED_ITEM', 'DEFECTIVE_PRODUCT', 'WRONG_ITEM_SENT', 'NOT_AS_DESCRIBED', 'MISSING_PARTS', 'OTHER');
+-- Everything below is already in 0000_baseline (the baseline snapshot was
+-- taken after this migration was written), so it is written to be a no-op
+-- when the objects exist: a database built from the migrations used to fail
+-- here with "type ReturnReason already exists".
 
 -- CreateEnum
-CREATE TYPE "ReturnStatus" AS ENUM ('REQUESTED', 'UNDER_REVIEW', 'APPROVED', 'REJECTED', 'REFUNDED');
+DO $$ BEGIN
+  CREATE TYPE "ReturnReason" AS ENUM ('DAMAGED_ITEM', 'DEFECTIVE_PRODUCT', 'WRONG_ITEM_SENT', 'NOT_AS_DESCRIBED', 'MISSING_PARTS', 'OTHER');
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
 
 -- CreateEnum
-CREATE TYPE "RefundStatus" AS ENUM ('PENDING', 'PROCESSED', 'FAILED');
+DO $$ BEGIN
+  CREATE TYPE "ReturnStatus" AS ENUM ('REQUESTED', 'UNDER_REVIEW', 'APPROVED', 'REJECTED', 'REFUNDED');
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+
+-- CreateEnum
+DO $$ BEGIN
+  CREATE TYPE "RefundStatus" AS ENUM ('PENDING', 'PROCESSED', 'FAILED');
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
 
 -- AlterEnum
-ALTER TYPE "PaymentStatus" ADD VALUE 'PARTIALLY_REFUNDED';
+ALTER TYPE "PaymentStatus" ADD VALUE IF NOT EXISTS 'PARTIALLY_REFUNDED';
 
 -- CreateTable
-CREATE TABLE "return_requests" (
+CREATE TABLE IF NOT EXISTS "return_requests" (
     "id" UUID NOT NULL DEFAULT gen_random_uuid(),
     "orderId" UUID NOT NULL,
     "userId" UUID,
@@ -34,7 +48,7 @@ CREATE TABLE "return_requests" (
 );
 
 -- CreateTable
-CREATE TABLE "refunds" (
+CREATE TABLE IF NOT EXISTS "refunds" (
     "id" UUID NOT NULL DEFAULT gen_random_uuid(),
     "paymentId" UUID NOT NULL,
     "returnRequestId" UUID,
@@ -52,35 +66,44 @@ CREATE TABLE "refunds" (
 );
 
 -- CreateIndex
-CREATE INDEX "return_requests_orderId_idx" ON "return_requests"("orderId");
+CREATE INDEX IF NOT EXISTS "return_requests_orderId_idx" ON "return_requests"("orderId");
 
 -- CreateIndex
-CREATE INDEX "return_requests_userId_idx" ON "return_requests"("userId");
+CREATE INDEX IF NOT EXISTS "return_requests_userId_idx" ON "return_requests"("userId");
 
 -- CreateIndex
-CREATE INDEX "return_requests_vendorId_idx" ON "return_requests"("vendorId");
+CREATE INDEX IF NOT EXISTS "return_requests_vendorId_idx" ON "return_requests"("vendorId");
 
 -- CreateIndex
-CREATE INDEX "return_requests_status_idx" ON "return_requests"("status");
+CREATE INDEX IF NOT EXISTS "return_requests_status_idx" ON "return_requests"("status");
 
 -- CreateIndex
-CREATE UNIQUE INDEX "refunds_paystackRefundId_key" ON "refunds"("paystackRefundId");
+CREATE UNIQUE INDEX IF NOT EXISTS "refunds_paystackRefundId_key" ON "refunds"("paystackRefundId");
 
 -- CreateIndex
-CREATE INDEX "refunds_paymentId_idx" ON "refunds"("paymentId");
+CREATE INDEX IF NOT EXISTS "refunds_paymentId_idx" ON "refunds"("paymentId");
 
 -- CreateIndex
-CREATE INDEX "refunds_returnRequestId_idx" ON "refunds"("returnRequestId");
+CREATE INDEX IF NOT EXISTS "refunds_returnRequestId_idx" ON "refunds"("returnRequestId");
 
 -- CreateIndex
-CREATE INDEX "refunds_paystackRef_idx" ON "refunds"("paystackRef");
+CREATE INDEX IF NOT EXISTS "refunds_paystackRef_idx" ON "refunds"("paystackRef");
 
 -- AddForeignKey
-ALTER TABLE "return_requests" ADD CONSTRAINT "return_requests_orderId_fkey" FOREIGN KEY ("orderId") REFERENCES "orders"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+DO $$ BEGIN
+  ALTER TABLE "return_requests" ADD CONSTRAINT "return_requests_orderId_fkey" FOREIGN KEY ("orderId") REFERENCES "orders"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
 
 -- AddForeignKey
-ALTER TABLE "refunds" ADD CONSTRAINT "refunds_paymentId_fkey" FOREIGN KEY ("paymentId") REFERENCES "payments"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
+DO $$ BEGIN
+  ALTER TABLE "refunds" ADD CONSTRAINT "refunds_paymentId_fkey" FOREIGN KEY ("paymentId") REFERENCES "payments"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
 
 -- AddForeignKey
-ALTER TABLE "refunds" ADD CONSTRAINT "refunds_returnRequestId_fkey" FOREIGN KEY ("returnRequestId") REFERENCES "return_requests"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+DO $$ BEGIN
+  ALTER TABLE "refunds" ADD CONSTRAINT "refunds_returnRequestId_fkey" FOREIGN KEY ("returnRequestId") REFERENCES "return_requests"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
 
