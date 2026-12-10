@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import cloudinary from "@/lib/cloudinary";
 import { API_BASE } from "@/lib/api-config";
+import { canUploadTo, isUploadFolder, type UploadFolder } from "@/lib/uploadPolicy";
 
 export const dynamic = "force-dynamic";
 
@@ -12,14 +13,25 @@ const ALLOWED_MIME_TYPES = new Set([
   "image/avif",
 ]);
 
-const ALLOWED_FOLDERS = new Set([
-  "nextdor/products",
-  "nextdor/vendors",
-  "nextdor/avatars",
-  "nextdor/categories",
-  "nextdor/banners",
-  "nextdor/reviews",
-]);
+/**
+ * Checks the requested folder exists and the caller's role may write to it.
+ * Returns an error response, or null when the upload may go ahead.
+ */
+function checkFolder(
+  folder: unknown,
+  user: { role: string; vendorId?: string | null },
+): NextResponse | null {
+  if (!isUploadFolder(folder)) {
+    return NextResponse.json({ success: false, error: "Unknown upload folder." }, { status: 400 });
+  }
+  if (!canUploadTo(user, folder)) {
+    return NextResponse.json(
+      { success: false, error: "You do not have permission to upload images here." },
+      { status: 403 }
+    );
+  }
+  return null;
+}
 
 function isPrivateIpOrHost(hostname: string): boolean {
   const host = hostname.toLowerCase();
@@ -71,16 +83,19 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    let user: { role: string; vendorId?: string | null };
     try {
       const authRes = await fetch(`${API_BASE}/auth/me`, {
         headers: { Authorization: `Bearer ${token}` },
       });
-      if (!authRes.ok) {
+      const authJson = authRes.ok ? await authRes.json() : null;
+      if (!authJson?.data?.user?.role) {
         return NextResponse.json(
           { success: false, error: "Invalid or expired session token." },
           { status: 401 }
         );
       }
+      user = authJson.data.user;
     } catch {
       return NextResponse.json(
         { success: false, error: "Authentication service temporarily unavailable." },
@@ -94,8 +109,9 @@ export async function POST(req: NextRequest) {
     if (contentType.includes("multipart/form-data")) {
       const formData = await req.formData();
       const file = formData.get("file") as File | null;
-      const requestedFolder = (formData.get("folder") as string) || "nextdor/products";
-      const folder = ALLOWED_FOLDERS.has(requestedFolder) ? requestedFolder : "nextdor/products";
+      const folder = formData.get("folder") || "nextdor/products";
+      const folderError = checkFolder(folder, user);
+      if (folderError) return folderError;
 
       if (!file) {
         return NextResponse.json(
@@ -129,7 +145,7 @@ export async function POST(req: NextRequest) {
       const result: any = await new Promise((resolve, reject) => {
         const stream = cloudinary.uploader.upload_stream(
           {
-            folder,
+            folder: folder as UploadFolder,
             resource_type: "image",
           },
           (error, result) => {
@@ -153,9 +169,10 @@ export async function POST(req: NextRequest) {
     // ── 3. JSON Body (Base64 data or verified external URL) ─────────────────
     if (contentType.includes("application/json")) {
       const body = await req.json();
-      const { image, url, folder: requestedFolder = "nextdor/products" } = body;
+      const { image, url, folder = "nextdor/products" } = body;
       const target = image || url;
-      const folder = ALLOWED_FOLDERS.has(requestedFolder) ? requestedFolder : "nextdor/products";
+      const folderError = checkFolder(folder, user);
+      if (folderError) return folderError;
 
       if (!target || typeof target !== "string") {
         return NextResponse.json(
@@ -209,7 +226,7 @@ export async function POST(req: NextRequest) {
       }
 
       const result = await cloudinary.uploader.upload(target, {
-        folder,
+        folder: folder as UploadFolder,
         resource_type: "image",
       });
 
