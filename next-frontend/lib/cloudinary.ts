@@ -6,14 +6,10 @@ cloudinary.config({
     process.env.NEXT_PUBLIC_CLOUDINARY_CLOUD_NAME ||
     process.env.CLOUD_NAME ||
     "mq17etnb",
-  api_key:
-    process.env.CLOUDINARY_API_KEY ||
-    process.env.CLOUD_API_KEY ||
-    "536664647454792",
-  api_secret:
-    process.env.CLOUDINARY_API_SECRET ||
-    process.env.CLOUD_API_SECRET ||
-    "VzaEvbCJW8KHmd_IwCYAr3h34-U",
+  // Credentials come from the environment only — never hardcode them here.
+  // If unset, the SDK rejects uploads and /api/upload returns an error.
+  api_key: process.env.CLOUDINARY_API_KEY || process.env.CLOUD_API_KEY,
+  api_secret: process.env.CLOUDINARY_API_SECRET || process.env.CLOUD_API_SECRET,
   secure: true,
 });
 
