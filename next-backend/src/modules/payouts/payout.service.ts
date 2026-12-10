@@ -275,19 +275,7 @@ export class PayoutService {
   async handleTransferWebhook(payload: PaystackTransferWebhook) {
     const { event, data } = payload;
 
-    // Spec §7: Deduplication — store event ID so duplicate webhooks produce no duplicate entries
     const eventKey = `${event}:${data.reference}`;
-    try {
-      await prisma.processedWebhookEvent.create({
-        data: { eventKey, eventType: event, rawPayload: payload as any },
-      });
-    } catch (dupErr: any) {
-      if (dupErr?.code === "P2002") {
-        logger.info({ eventKey }, "payout webhook: duplicate event — skipped (idempotent)");
-        return { success: true, ignored: true };
-      }
-      throw dupErr;
-    }
 
     const payout = await this.repo.findPayoutByTransferRef(data.reference);
     if (!payout) {
@@ -295,14 +283,21 @@ export class PayoutService {
       return { success: true, ignored: true };
     }
 
-    if (event === "transfer.success") {
-      await prisma.$transaction(async (tx) => {
-        await this._confirmPayoutSuccess(payout.id, payout.vendorId, data.reference, data, tx);
+    // Spec §7: Deduplication. These handlers write ledger entries and are NOT safe to
+    // run twice, so the event record is the exactly-once guard. It is claimed INSIDE
+    // the same transaction as the work: if the work fails, the claim rolls back with
+    // it and Paystack's retry is processed instead of being skipped as a duplicate.
+    // skipDuplicates (ON CONFLICT DO NOTHING) keeps a redelivery from aborting the tx.
+    const applied = await prisma.$transaction(async (tx) => {
+      const claimed = await tx.processedWebhookEvent.createMany({
+        data: [{ eventKey, eventType: event, rawPayload: payload as any }],
+        skipDuplicates: true,
       });
-      this._notifyVendorPayoutConfirmed(payout);
+      if (claimed.count === 0) return false;
 
-    } else if (event === "transfer.failed") {
-      await prisma.$transaction(async (tx) => {
+      if (event === "transfer.success") {
+        await this._confirmPayoutSuccess(payout.id, payout.vendorId, data.reference, data, tx);
+      } else if (event === "transfer.failed") {
         await tx.vendorOrder.updateMany({
           where: { payoutId: payout.id, fundsStatus: "IN_PAYOUT" },
           data: { fundsStatus: "AVAILABLE" },
@@ -322,12 +317,8 @@ export class PayoutService {
           payoutId: payout.id,
           vendorId: payout.vendorId,
         });
-      });
-      logger.warn({ payoutId: payout.id, reference: data.reference }, "payout: transfer failed, funds restored");
-
-    } else if (event === "transfer.reversed") {
-      // Spec §3: Status REVERSED; liability re-established.
-      await prisma.$transaction(async (tx) => {
+      } else if (event === "transfer.reversed") {
+        // Spec §3: Status REVERSED; liability re-established.
         await tx.vendorPayout.update({
           where: { id: payout.id },
           data: { status: "REVERSED", gatewayResponse: data as any },
@@ -344,7 +335,21 @@ export class PayoutService {
           where: { payoutId: payout.id },
           data: { fundsStatus: "AVAILABLE", payoutId: null },
         });
-      });
+      }
+      return true;
+    });
+
+    if (!applied) {
+      logger.info({ eventKey }, "payout webhook: duplicate event — skipped (idempotent)");
+      return { success: true, ignored: true };
+    }
+
+    // Side effects only after the transaction has committed.
+    if (event === "transfer.success") {
+      this._notifyVendorPayoutConfirmed(payout);
+    } else if (event === "transfer.failed") {
+      logger.warn({ payoutId: payout.id, reference: data.reference }, "payout: transfer failed, funds restored");
+    } else if (event === "transfer.reversed") {
       logger.warn({ payoutId: payout.id }, "payout: transfer reversed, liability re-established");
     }
 

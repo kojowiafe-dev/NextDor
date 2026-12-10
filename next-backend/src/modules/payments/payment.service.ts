@@ -292,25 +292,12 @@ export class PaymentService {
     const reference: string | undefined = input.payload.data?.reference;
     if (!reference) return { status: 200, body: { received: true } };
 
-    // ── Spec §7: Webhook idempotency — deduplicate by eventKey ─────────────
-    const eventKey = `charge.success:${reference}`;
-    try {
-      await (await import("../../lib/prisma.js")).prisma.processedWebhookEvent.create({
-        data: {
-          eventKey,
-          eventType: "charge.success",
-          rawPayload: input.payload as any,
-        },
-      });
-    } catch (dupErr: any) {
-      if (dupErr?.code === "P2002") {
-        // Unique constraint violated — already processed
-        logger.info({ eventKey }, "Paystack webhook: duplicate charge.success — skipped (idempotent)");
-        return { status: 200, body: { received: true, idempotent: true } };
-      }
-      throw dupErr;
-    }
-
+    // ── Spec §7: Webhook idempotency ─────────────────────────────────────────
+    // The event is recorded as processed INSIDE the settlement transaction (see
+    // settleSuccessfulPayment). Recording it up-front, before settling, meant a
+    // transient failure during settlement left the event marked processed: every
+    // Paystack retry was then skipped and a charged customer's order stayed unpaid
+    // (and could be cancelled by the abandoned-order reaper).
     const payment = await this.repo.findPaymentByReference(reference);
     if (!payment) {
       // Not initiated by this server (or already purged) — acknowledge so Paystack stops retrying.
@@ -343,6 +330,11 @@ export class PaymentService {
       paidAt: input.payload.data?.paid_at ? new Date(input.payload.data.paid_at) : new Date(),
       gatewayData: input.payload.data,
       source: `Payment verified via Paystack Webhook (${reference})`,
+      webhookEvent: {
+        eventKey: `charge.success:${reference}`,
+        eventType: "charge.success",
+        rawPayload: input.payload,
+      },
     });
 
     if (!settled.applied) {
