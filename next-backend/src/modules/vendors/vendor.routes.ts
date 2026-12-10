@@ -20,8 +20,7 @@ import { AuditService } from "../audit/audit.service.js";
 import { prisma } from "../../lib/prisma.js";
 import { SyncService } from "../sync/sync.service.js";
 import { MerchantAnalyticsService } from "./merchant.analytics.service.js";
-import { requireAdmin, requireVendor, resolveVendorId } from "../../lib/auth.guards.js";
-import { AuthService } from "../auth/auth.service.js";
+import { authenticate, requireAdmin, requireVendor, resolveVendorId } from "../../lib/auth.guards.js";
 import { dispatchEmailAsync } from "../../lib/email.queue.js";
 
 const merchantAnalyticsService = new MerchantAnalyticsService();
@@ -202,16 +201,9 @@ export const vendorRoutes: FastifyPluginAsync = async (app) => {
     async (req, reply) => {
       const body = req.body as any;
 
-      let authenticatedUserId: string | undefined;
-      const authHeader = req.headers.authorization;
-      if (authHeader?.startsWith("Bearer ")) {
-        try {
-          const payload = AuthService.verifyAccessToken(authHeader.slice(7));
-          authenticatedUserId = payload.sub;
-        } catch {
-          // Optional token on public route: ignore expired/invalid token and fall back to password check
-        }
-      }
+      // Optional token on public route: an invalid, expired or signed-out token
+      // is ignored and registration falls back to the password check.
+      const authenticatedUserId = (await authenticate(req))?.userId;
 
       const result = await vendorService.registerVendor(body, authenticatedUserId);
 

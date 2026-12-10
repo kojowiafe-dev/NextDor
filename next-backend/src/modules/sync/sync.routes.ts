@@ -5,7 +5,7 @@
 import crypto from "node:crypto";
 import type { FastifyPluginAsync } from "fastify";
 import { SyncService } from "./sync.service.js";
-import { AuthService } from "../auth/auth.service.js";
+import { authenticate } from "../../lib/auth.guards.js";
 import { ForbiddenError } from "../../lib/errors.js";
 
 export const syncRoutes: FastifyPluginAsync = async (app) => {
@@ -64,16 +64,9 @@ export const syncRoutes: FastifyPluginAsync = async (app) => {
       ) {
         isAuthorized = true;
       } else {
-        const authHeader = req.headers.authorization;
-        if (authHeader?.startsWith("Bearer ")) {
-          try {
-            const payload = AuthService.verifyAccessToken(authHeader.slice(7));
-            if (payload.role === "ADMIN" || payload.role === "SUPER_ADMIN") {
-              isAuthorized = true;
-            }
-          } catch {
-            // Invalid token
-          }
+        const user = await authenticate(req);
+        if (user && (user.role === "ADMIN" || user.role === "SUPER_ADMIN")) {
+          isAuthorized = true;
         }
       }
 
