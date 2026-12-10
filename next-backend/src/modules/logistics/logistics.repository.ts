@@ -378,7 +378,9 @@ export class LogisticsRepository {
           });
         }
       } else if (params.status === "OUT_FOR_DELIVERY" || params.status === "IN_TRANSIT") {
-        if (existing.order.status === "PLACED" || existing.order.status === "ACCEPTED") {
+        // Any status before dispatch, including the legacy ones admins can still set.
+        const preDispatch = ["PLACED", "ACCEPTED", "PENDING", "CONFIRMED", "PROCESSING"];
+        if (preDispatch.includes(existing.order.status)) {
           await tx.order.update({
             where: { id: existing.orderId },
             data: { status: "DISPATCHED" },
